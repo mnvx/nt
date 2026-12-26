@@ -1,0 +1,56 @@
+# Секреты
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Фото и скриншоты для работы, в репозиторий не кладём
+/photos/
+/tmp/
+
+# Скачанные данные карты: proto/fetch.py
+/data/cache/
+
+# Собранная карта: proto/world.py
+/game/data/tiles/
+
+# Движок: в репозитории только .gdignore
+/engine/*
+!/engine/.gdignore
+
+# Godot. Файлы *.import и *.uid нужны, их коммитим
+.godot/
+*.tmp
+*.translation
+export_credentials.cfg
+
+# Сборки игры
+/build/
+/dist/
+*.app/
+*.dmg
+*.pck
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Go
+/bin/
+*.test
+*.out
+
+# Логи и профили
+*.log
+*.prof
+
+# macOS и редакторы
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*~

@@ -1,0 +1,764 @@
+{
+ "_comment": "Fixes over OpenStreetMap by the author. Meters from the center of house 33 k1: x east, y north. Source: the author's marks on tmp/roads.png, 2026-12-26.",
+ "parking": [
+  {
+   "id": "layby_street",
+   "polygon_px": [
+    [
+     662,
+     150
+    ],
+    [
+     780,
+     156
+    ],
+    [
+     796,
+     164
+    ],
+    [
+     780,
+     200
+    ],
+    [
+     688,
+     266
+    ],
+    [
+     640,
+     335
+    ],
+    [
+     560,
+     430
+    ],
+    [
+     448,
+     570
+    ],
+    [
+     415,
+     602
+    ],
+    [
+     353,
+     670
+    ],
+    [
+     255,
+     660
+    ]
+   ],
+   "to_way": 27479320
+  },
+  {
+   "id": "triangle",
+   "polygon_px": [
+    [
+     165,
+     700
+    ],
+    [
+     220,
+     702
+    ],
+    [
+     262,
+     712
+    ],
+    [
+     370,
+     702
+    ],
+    [
+     440,
+     665
+    ],
+    [
+     500,
+     630
+    ],
+    [
+     560,
+     560
+    ],
+    [
+     632,
+     484
+    ],
+    [
+     682,
+     410
+    ],
+    [
+     745,
+     330
+    ],
+    [
+     769,
+     290
+    ],
+    [
+     815,
+     312
+    ],
+    [
+     860,
+     342
+    ],
+    [
+     870,
+     400
+    ],
+    [
+     876,
+     475
+    ],
+    [
+     895,
+     540
+    ],
+    [
+     903,
+     575
+    ],
+    [
+     922,
+     606
+    ],
+    [
+     880,
+     626
+    ],
+    [
+     795,
+     643
+    ],
+    [
+     720,
+     665
+    ],
+    [
+     640,
+     695
+    ],
+    [
+     565,
+     722
+    ],
+    [
+     520,
+     733
+    ],
+    [
+     440,
+     737
+    ],
+    [
+     375,
+     755
+    ],
+    [
+     240,
+     757
+    ],
+    [
+     195,
+     747
+    ],
+    [
+     140,
+     748
+    ]
+   ]
+  },
+  {
+   "id": "strip_west",
+   "polygon_px": [
+    [
+     250,
+     833
+    ],
+    [
+     415,
+     792
+    ],
+    [
+     487,
+     782
+    ],
+    [
+     499,
+     833
+    ],
+    [
+     390,
+     868
+    ],
+    [
+     271,
+     891
+    ],
+    [
+     254,
+     875
+    ]
+   ],
+   "to_way": 207305885
+  },
+  {
+   "id": "strip_east",
+   "polygon_px": [
+    [
+     533,
+     842
+    ],
+    [
+     560,
+     833
+    ],
+    [
+     655,
+     825
+    ],
+    [
+     772,
+     787
+    ],
+    [
+     880,
+     770
+    ],
+    [
+     965,
+     745
+    ],
+    [
+     1053,
+     726
+    ],
+    [
+     1066,
+     761
+    ],
+    [
+     900,
+     802
+    ],
+    [
+     780,
+     835
+    ],
+    [
+     620,
+     850
+    ],
+    [
+     595,
+     864
+    ],
+    [
+     545,
+     871
+    ]
+   ],
+   "to_way": 207305885
+  }
+ ],
+ "tree_rows_px": [
+  [
+   [
+    330,
+    690
+   ],
+   [
+    455,
+    615
+   ],
+   [
+    540,
+    515
+   ],
+   [
+    600,
+    445
+   ],
+   [
+    670,
+    360
+   ],
+   [
+    730,
+    285
+   ]
+  ]
+ ],
+ "px_to_m": {
+  "scale": 0.08378,
+  "x0": -56.95,
+  "y0": 87.1
+ },
+ "retaining_walls": [
+  {
+   "id": "vl33k1",
+   "from": [
+    -59.4,
+    -4.2
+   ],
+   "to": [
+    -46.0,
+    10.9
+   ],
+   "_comment": "White concrete blocks along the street, seen on Mapillary images 483251772887593, 523878135284869, 479606193307027 (2020). The yard is on the right side of the line. steps: start in meters along the wall, height above the sidewalk.",
+   "steps": [
+    [
+     0,
+     0.55
+    ],
+    [
+     6.5,
+     1.5
+    ],
+    [
+     8.0,
+     2.1
+    ],
+    [
+     9.6,
+     2.65
+    ]
+   ],
+   "back": 9.0,
+   "return": 7.0
+  }
+ ],
+ "paths": [
+  {
+   "line": [
+    [
+     -61.5,
+     -3.2
+    ],
+    [
+     -46.5,
+     13.6
+    ],
+    [
+     -41.5,
+     19.5
+    ]
+   ],
+   "width": 2.3
+  }
+ ],
+ "boxes": [
+  {
+   "at": [
+    -40.6,
+    15.2
+   ],
+   "yaw": 48,
+   "size": [
+    5.0,
+    1.7,
+    3.0
+   ],
+   "material": "red_fence"
+  }
+ ],
+ "houses": {
+  "373878929": {
+   "_comment": "Vilisa Latsisa 15 k1, photos/w373878929 (2024). The side with the entrances to the north is from the photos, the other sides and the wing to the south are a guess. Points are numbers of the corners in the OSM outline, clockwise on the map. walls: from corner, to corner, bays from left to right for a person who looks at the wall. x blank, w1 w2 windows, bay glazed column, lg loggias. A wall without a list gets the default bays.",
+   "ground": 3.9,
+   "level": 3.0,
+   "default": [
+    [
+     "w2",
+     3.2
+    ],
+    [
+     "w2",
+     3.2
+    ],
+    [
+     "bay",
+     4.2
+    ],
+    [
+     "w1",
+     2.6
+    ]
+   ],
+   "parts": [
+    {
+     "corners": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ],
+     "levels": 13,
+     "color": [
+      0.42,
+      0.46,
+      0.35
+     ],
+     "walls": [
+      [
+       6,
+       4,
+       [
+        [
+         "x",
+         4.6
+        ],
+        [
+         "w1",
+         2.4
+        ],
+        [
+         "lg",
+         7.0
+        ],
+        [
+         "w1",
+         2.8
+        ],
+        [
+         "w2",
+         3.4
+        ],
+        [
+         "bay",
+         4.6,
+         [
+          0.36,
+          0.47,
+          0.46
+         ]
+        ],
+        [
+         "x",
+         1.4
+        ]
+       ]
+      ],
+      [
+       10,
+       9,
+       [
+        [
+         "x",
+         4.5
+        ],
+        [
+         "bay",
+         5.0,
+         [
+          0.7,
+          0.7,
+          0.69
+         ]
+        ],
+        [
+         "x",
+         4.5
+        ]
+       ]
+      ],
+      [
+       8,
+       7,
+       [
+        [
+         "x",
+         1
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "corners": [
+      3,
+      4,
+      12,
+      16
+     ],
+     "levels": 16,
+     "color": [
+      0.46,
+      0.33,
+      0.32
+     ],
+     "walls": [
+      [
+       4,
+       3,
+       [
+        [
+         "x",
+         0.5
+        ],
+        [
+         "bay",
+         5.4
+        ],
+        [
+         "x",
+         0.6
+        ],
+        [
+         "w1",
+         3.0
+        ],
+        [
+         "w2",
+         3.4
+        ],
+        [
+         "x",
+         0.2
+        ]
+       ]
+      ],
+      [
+       16,
+       12,
+       [
+        [
+         "x",
+         1
+        ]
+       ]
+      ],
+      [
+       12,
+       4,
+       [
+        [
+         "x",
+         1
+        ]
+       ]
+      ],
+      [
+       3,
+       16,
+       [
+        [
+         "x",
+         1
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "corners": [
+      0,
+      1,
+      2,
+      3,
+      16,
+      17,
+      18,
+      19,
+      20
+     ],
+     "levels": 13,
+     "color": [
+      0.66,
+      0.63,
+      0.55
+     ],
+     "walls": [
+      [
+       3,
+       1,
+       [
+        [
+         "x",
+         0.8
+        ],
+        [
+         "bay",
+         4.2,
+         [
+          0.3,
+          0.3,
+          0.32
+         ]
+        ],
+        [
+         "w2",
+         3.4
+        ],
+        [
+         "w1",
+         3.2
+        ],
+        [
+         "lg",
+         8.4
+        ],
+        [
+         "x",
+         0.8
+        ],
+        [
+         "w1",
+         2.6
+        ],
+        [
+         "x",
+         8.6
+        ]
+       ]
+      ],
+      [
+       1,
+       0,
+       [
+        [
+         "x",
+         4.2
+        ],
+        [
+         "bay",
+         5.4,
+         [
+          0.7,
+          0.7,
+          0.69
+         ]
+        ],
+        [
+         "x",
+         4.2
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "corners": [
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "levels": 13,
+     "color": [
+      0.66,
+      0.63,
+      0.55
+     ],
+     "walls": [
+      [
+       14,
+       13,
+       [
+        [
+         "x",
+         5
+        ],
+        [
+         "bay",
+         5
+        ],
+        [
+         "w1",
+         2.6
+        ],
+        [
+         "x",
+         5
+        ]
+       ]
+      ]
+     ]
+    }
+   ],
+   "gallery": {
+    "line": [
+     6,
+     4,
+     3,
+     1
+    ],
+    "depth": 3.0,
+    "bottom": 3.1,
+    "top": 4.2,
+    "step": 4.6
+   }
+  }
+ },
+ "kits": {
+  "_comment": "Series of facades by house: white glazed bricks and yellow niches, photos/w27479438 (2024). 22 k4, 22 k3, 22 k2 Geroyev Panfilovtsev, 31 k2 Vilisa Latsisa.",
+  "27479438": "p47_tile",
+  "27479451": "p47_tile",
+  "27479453": "p47_tile",
+  "27479569": "p47_tile"
+ },
+ "series": {
+  "27479386": {
+   "_comment": "Geroyev Panfilovtsev 22 k1, photos/w27479386 (2022). front, back, ends: walls from corner to corner of the OSM outline, left to right for a person who looks at the wall. arches: OSM ways that go through the house. Entrances come from OSM. The back side is a guess.",
+   "front": [
+    [
+     6,
+     11
+    ],
+    [
+     11,
+     20
+    ],
+    [
+     20,
+     25
+    ]
+   ],
+   "back": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "ends": [
+    [
+     5,
+     6
+    ],
+    [
+     25,
+     0
+    ]
+   ],
+   "arches": [
+    54690340,
+    305667706
+   ],
+   "arch_width": 4.0,
+   "arch_height": 4.4,
+   "color": [
+    178,
+    176,
+    168
+   ]
+  }
+ }
+}

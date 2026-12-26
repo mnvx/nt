@@ -1,0 +1,689 @@
+class_name House
+extends RefCounted
+## Makes the meshes of buildings. Long panel houses follow a list of bays per section.
+## Every other building takes its real outline from the map and gets one of a few styles.
+## Local axes of a long house: the entrances look at +Z, the ground is at y = 0.
+
+const PLINTH := 1.1
+const SECTION_W := 22.8
+## w2, w3: a window with two or three panes, l: loggia, st: the staircase above an entrance.
+const KITS := {
+	"1605": {
+		"front": [["w2", 3.2], ["w2", 3.2], ["w3", 3.2], ["st", 3.6], ["w3", 3.2], ["w2", 3.2], ["w2", 3.2]],
+		"back": [["w2", 3.2], ["l", 3.4], ["w2", 3.2], ["w3", 3.2], ["w2", 3.2], ["l", 3.4], ["w2", 3.2]],
+		"wall": "panel", "accent": "accent",
+	},
+	"p47": {
+		"front": [["w2", 3.2], ["w3", 3.2], ["l", 3.4], ["st", 3.2], ["l", 3.4], ["w3", 3.2], ["w2", 3.2]],
+		"back": [["w3", 3.2], ["l", 3.4], ["w2", 3.2], ["w2", 3.2], ["w2", 3.2], ["l", 3.4], ["w3", 3.2]],
+		"wall": "panel_light", "accent": "accent_blue",
+	},
+	"p9": {
+		"front": [["w2", 3.2], ["l", 3.4], ["w3", 3.2], ["st", 3.2], ["w3", 3.2], ["l", 3.4], ["w2", 3.2]],
+		"back": [["l", 3.4], ["w2", 3.2], ["w3", 3.2], ["w2", 3.2], ["w3", 3.2], ["w2", 3.2], ["l", 3.4]],
+		"wall": "tile", "accent": "accent_green",
+	},
+	"p47_tile": {
+		"front": [["yl", 2.9], ["w3", 4.4], ["s", 4.1], ["s", 4.1], ["w3", 4.4], ["yr", 2.9]],
+		"back": [["yl", 2.9], ["w3", 4.4], ["w2", 4.1], ["w2", 4.1], ["w3", 4.4], ["yr", 2.9]],
+		"wall": "glazed_white", "accent": "glazed_yellow", "seam": "seam_yellow", "niches": true,
+	},
+	"k5": {
+		"front": [["w2", 3.2], ["w3", 3.2], ["w2", 3.4], ["st", 3.2], ["w2", 3.4], ["w3", 3.2], ["w2", 3.2]],
+		"back": [["w2", 3.2], ["l", 3.4], ["w2", 3.2], ["w3", 3.2], ["w2", 3.2], ["l", 3.4], ["w2", 3.2]],
+		"wall": "beige", "accent": "white",
+	},
+}
+
+var _b := MeshBuilder.new()
+var _rng := RandomNumberGenerator.new()
+var _h := 2.8                     # height of one level
+var _wall := "panel"
+var _accent := "accent"
+var _seam := "seam"
+var _frame := "frame"
+var _k := 1.0                     # width scale of the bays
+
+static func entrance_x(section: int, length: float, sections: int) -> float:
+	return -length / 2 + length / sections * (section + 0.5)
+
+static func build_long(materials: Dictionary, kit_name: String, length: float, depth: float, levels: int, sections: int, rng_seed: int) -> ArrayMesh:
+	var h := House.new()
+	h._rng.seed = rng_seed
+	h._long(KITS[kit_name], length, depth, levels, sections)
+	return h._b.build(materials)
+
+func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: int) -> void:
+	_wall = kit["wall"]
+	_accent = kit["accent"]
+	_seam = kit.get("seam", "seam")
+	var niches: bool = kit.has("niches")
+	_k = length / (SECTION_W * sections)
+	var x0 := -length / 2
+	var step := length / sections
+	var top := PLINTH + levels * _h
+	for level in levels:
+		var y := PLINTH + level * _h
+		for s in sections:
+			_facade(Vector3(x0 + s * step, y, depth / 2), Vector3.BACK, _ends(kit["front"], s == 0, s == sections - 1) if niches else kit["front"], level)
+			_facade(Vector3(x0 + (s + 1) * step, y, -depth / 2), Vector3.FORWARD, _ends(kit["back"], s == sections - 1, s == 0) if niches else kit["back"], level)
+		for side: Vector3 in [Vector3.RIGHT, Vector3.LEFT]:
+			var o := Vector3(side.x * length / 2, y, side.x * depth / 2)
+			for i in 4:
+				var p := o + Vector3.UP.cross(side) * depth / 4 * i
+				_face(_wall, p, side, 0, 0, depth / 4, _h, 0, _tint())
+				_joints(p, side, depth / 4)
+	_b.box("plinth", Vector3(0, PLINTH / 2 - 2.5, 0), Vector3(length + 0.1, PLINTH + 5.0, depth + 0.1))
+	_b.box("roof", Vector3(0, top + 0.05, 0), Vector3(length, 0.1, depth))
+	for z: float in [-depth / 2, depth / 2]:
+		_b.box(_wall, Vector3(0, top + 0.3, z), Vector3(length + 0.2, 0.7, 0.25), Color(0.9, 0.9, 0.9))
+	for x: float in [-length / 2, length / 2]:
+		_b.box(_wall, Vector3(x, top + 0.3, 0), Vector3(0.25, 0.7, depth), Color(0.9, 0.9, 0.9))
+	if niches:
+		# The middle of every white part is a bit higher than the rest.
+		for s in sections:
+			for z: float in [-depth / 2, depth / 2]:
+				_b.box(_wall, Vector3(entrance_x(s, length, sections), top + 0.9, z), Vector3(8.2 * _k, 0.6, 0.27))
+	for s in sections:
+		var ex := entrance_x(s, length, sections)
+		# The lift room stands on the roof above each staircase, close to the front.
+		_b.box(_wall, Vector3(ex, top + 1.5, depth / 2 - 3.6), Vector3(6.5, 2.9, 5.5), Color(0.86, 0.86, 0.86))
+		_b.box("roof", Vector3(ex, top + 3.0, depth / 2 - 3.6), Vector3(6.8, 0.15, 5.8))
+		_b.box("metal", Vector3(ex + 1.5, top + 5.0, depth / 2 - 3.6), Vector3(0.05, 4.0, 0.05))
+		_entrance(ex, depth / 2)
+
+## A niche at the end of the house has no second half, so there is a blank wall.
+func _ends(bays: Array, first: bool, last: bool) -> Array:
+	var out := bays.duplicate()
+	if first:
+		out[0] = ["x", bays[0][1]]
+	if last:
+		out[-1] = ["x", bays[-1][1]]
+	return out
+
+## Half of a yellow niche. Balconies are on every second level, a concrete rib holds each from below.
+func _niche(p: Vector3, n: Vector3, w: float, level: int, left: bool) -> void:
+	var u := Vector3.UP.cross(n)
+	var up := Vector3.UP * _h
+	var deep := -n * 1.25
+	var white := _wall
+	_wall = _accent
+	if left:
+		_b.quad(_wall, p + u * w + deep, p + u * w, p + u * w + up, p + u * w + deep + up)
+	else:
+		_b.quad(_wall, p, p + deep, p + deep + up, p + up)
+	_window(p + deep, n, w, 1.35, 1.45, _tint())
+	_joints(p + deep, n, w)
+	_wall = white
+	if level % 2 == 0 and level > 0:
+		_slab("white", p + u * w / 2 + deep / 2 + Vector3.UP * 0.02, n, Vector3(w, 0.18, 1.25), Color(0.92, 0.92, 0.9))
+		_slab(_wall, p + u * w / 2 - n * 0.05 + Vector3.UP * 0.55, n, Vector3(w - 0.03, 1.05, 0.1))
+		if _rng.randf() < 0.65:
+			_glazing(p, n, 0.03, 1.08, w - 0.03, _h - 0.25, -0.05, 3)
+			_face("white", p, n, 0, _h - 0.25, w, _h, -0.05, Color(0.9, 0.9, 0.9))
+	elif left:
+		var t := 0.1
+		var a := p + up + Vector3.DOWN * 0.08
+		var b := p + Vector3.UP * 0.9 + deep
+		var c := Color(0.93, 0.93, 0.92)
+		for s: float in [-t, t]:
+			var o := u * s
+			if s > 0:
+				_b.quad("white", a + o, b - deep * 0.25 + o, b + o, a + deep + o, c)
+			else:
+				_b.quad("white", a + o, a + deep + o, b + o, b - deep * 0.25 + o, c)
+		_b.quad("white", b - deep * 0.25 - u * t, b - deep * 0.25 + u * t, a + u * t, a - u * t, c)
+
+## rings: the outline and its holes in [east, north] meters, y: ground floor, low: lowest ground at the walls.
+static func build_outline(materials: Dictionary, d: Dictionary) -> ArrayMesh:
+	var h := House.new()
+	h._rng.seed = int(d["id"]) % 100000
+	h._outline(d)
+	return h._b.build(materials)
+
+## A house from corrections.json, made by its photos.
+func _custom(d: Dictionary) -> void:
+	var y0: float = d["y"]
+	var ground: float = d["ground"]
+	_h = d["level"]
+	_wall = "granite"
+	_frame = "dark"
+	for ring: Array in d["rings"]:
+		for i in ring.size():
+			var c: Array = ring[(i + 1) % ring.size()]
+			var a := Vector3(ring[i][0], 0, -ring[i][1])
+			var u := Vector3(c[0], 0, -c[1]) - a
+			var n := u.normalized().cross(Vector3.UP)
+			_face("plinth", a + Vector3.UP * (d["low"] - 1.0), n, 0, 0, u.length(), y0 - d["low"] + 1.4, 0.03)
+	for part: Dictionary in d["parts"]:
+		var levels := int(part["levels"])
+		var col := Color(part["color"][0], part["color"][1], part["color"][2])
+		var top := y0 + ground + levels * _h
+		for w: Dictionary in part["walls"]:
+			var a := Vector3(w["a"][0], y0, -w["a"][1])
+			var u := Vector3(w["b"][0], y0, -w["b"][1]) - a
+			var length := u.length()
+			u /= length
+			var n := u.cross(Vector3.UP)
+			var sum := 0.0
+			for bay: Array in w["bays"]:
+				sum += bay[1]
+			var x := 0.0
+			for bay: Array in w["bays"]:
+				var bw: float = bay[1] * length / sum
+				_shop(a + u * x, n, bw, ground)
+				var tint := Color(bay[2][0], bay[2][1], bay[2][2]) if bay.size() > 2 else col
+				for level in levels + (2 if bay[0] == "lg" else 0):
+					_custom_bay(bay[0], a + u * x + Vector3.UP * (ground + level * _h), n, bw, level, levels, col, tint)
+				if bay[0] == "lg":
+					# The loggias go two levels above the roof, like a small tower.
+					var tall := _h * 2 + 0.6
+					var o := a + u * x + Vector3.UP * (ground + levels * _h)
+					for e: Array in [[o, -u], [o + u * bw - n * 5.0, u]]:
+						_face(_wall, e[0] - (n * 5.0 if e[1] == -u else Vector3.ZERO), e[1], 0, 0, 5.0, tall, 0, col)
+					_face(_wall, o + u * bw - n * 5.0, -n, 0, 0, bw, tall, 0, col)
+					_face(_wall, o + Vector3.UP * _h * 2, n, 0, 0, bw, 0.6, 0, col)
+					var y := Vector3.UP * (tall - 0.02)
+					_b.quad("roof", o + y, o + u * bw + y, o + u * bw - n * 5.0 + y, o - n * 5.0 + y)
+				elif bay[0] == "bay":
+					var y := Vector3.UP * (ground + levels * _h)
+					_slab(_wall, a + u * (x + bw / 2) + y + Vector3.UP * 0.3 + n * 0.45, n, Vector3(bw, 0.6, 1.5), col)
+				x += bw
+			_face(_wall, a + Vector3.UP * (top - y0), n, 0, 0, length, 0.6, 0.04, col)
+			_face(_wall, a + u * length + Vector3.UP * (top - y0) - n * 0.25, -n, 0, 0, length, 0.6, 0, col * 0.8)
+			_b.quad("dark", a + Vector3.UP * (top - y0 + 0.6) + n * 0.06, a + u * length + Vector3.UP * (top - y0 + 0.6) + n * 0.06, a + u * length + Vector3.UP * (top - y0 + 0.6) - n * 0.25, a + Vector3.UP * (top - y0 + 0.6) - n * 0.25)
+		var roof: Array = part["roof"]
+		for i in range(0, roof.size(), 3):
+			_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
+
+## Ground floor: dark red panels, and glass with a door in the wider bays.
+func _shop(p: Vector3, n: Vector3, w: float, h: float) -> void:
+	var red := Color(0.42, 0.13, 0.1)
+	if w < 3.0:
+		_face(_wall, p, n, 0, 0, w, h, 0, red)
+		return
+	_face(_wall, p, n, 0, 0, 0.5, h, 0, red)
+	_face(_wall, p, n, w - 0.5, 0, w, h, 0, red)
+	_face(_wall, p, n, 0.5, 2.9, w - 0.5, h, 0, red)
+	_glazing(p, n, 0.5, 0.15, w - 0.5, 2.9, -0.1, maxi(2, roundi(w / 1.3)))
+
+## Granite plates: thin dark lines every 0.6 m up and about every 0.9 m along the wall.
+func _plates(p: Vector3, n: Vector3, w: float, col: Color) -> void:
+	var line := Color(col.r * 0.72, col.g * 0.72, col.b * 0.72)
+	for i in 3:
+		_face(_wall, p, n, 0, i * _h / 3, w, i * _h / 3 + 0.03, 0.006, line)
+	var count := maxi(1, roundi(w / 1.2))
+	for i in count:
+		_face(_wall, p, n, w * i / count, 0, w * i / count + 0.025, _h, 0.006, line)
+
+func _custom_bay(kind: String, p: Vector3, n: Vector3, w: float, level: int, levels: int, col: Color, tint: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	var k := _rng.randf_range(0.95, 1.0)
+	var c := Color(col.r * k, col.g * k, col.b * k)
+	match kind:
+		"w1":
+			_window(p, n, w, 0.95, 1.5, c)
+			_plates(p, n, (w - 0.95) / 2, c)
+			_plates(p + u * (w + 0.95) / 2, n, (w - 0.95) / 2, c)
+		"w2":
+			_window(p, n, w, 1.7, 1.5, c)
+			_plates(p, n, (w - 1.7) / 2, c)
+			_plates(p + u * (w + 1.7) / 2, n, (w - 1.7) / 2, c)
+		"lg":
+			var deep := -n * 1.6
+			var up := Vector3.UP * _h
+			var dim := Color(0.62, 0.61, 0.57)
+			_b.quad(_wall, p, p + deep, p + deep + up, p + up, dim)
+			_b.quad(_wall, p + u * w + deep, p + u * w, p + u * w + up, p + u * w + deep + up, dim)
+			_b.quad(_wall, p, p + u * w, p + u * w + deep, p + deep, dim)
+			_b.quad(_wall, p + deep + up, p + u * w + deep + up, p + u * w + up, p + up, dim)
+			_face(_wall, p, n, 0, 0, w, _h, -1.6, dim)
+			_glazing(p, n, w * 0.12, 0.2, w * 0.38, 2.3, -1.56, 2)
+			_glazing(p, n, w * 0.6, 0.8, w * 0.85, 2.3, -1.56, 2)
+			var open := (level >= 3 and level < levels - 4) or level >= levels
+			if open:
+				_face("dark", p, n, 0, 0, w, 0.22, 0.02)
+				_face("dark", p, n, 0, 1.12, w, 1.2, 0.02)
+				_slab("rail", p + u * w / 2 + Vector3.UP * 0.66, n, Vector3(w, 0.92, 0.03))
+				for i in 4:
+					_slab("dark", p + u * w * i / 3.0 + up / 2, n, Vector3(0.12, _h, 0.12))
+			else:
+				_face(_wall, p, n, 0, 0, w, 1.45, 0.02, c)
+				_plates(p, n, w, c)
+				_b.quad(_wall, p + Vector3.UP * 1.45 + n * 0.02, p + u * w + Vector3.UP * 1.45 + n * 0.02, p + u * w + Vector3.UP * 1.45 - n * 0.15, p + Vector3.UP * 1.45 - n * 0.15, c)
+				_face(_wall, p, n, 0, _h - 0.35, w, _h, 0.0, c)
+		"bay":
+			# A glazed column 1.2 m in front of the wall.
+			var out := 1.2
+			for s: Array in [[p + n * out, n, w], [p, -u, out], [p + u * w + n * out, u, out]]:
+				var o: Vector3 = s[0]
+				var m: Vector3 = s[1]
+				var len: float = s[2]
+				if m == -u:
+					o = p
+				_face(_wall, o, m, 0, 0, len, 0.95, 0, Color(tint.r * k, tint.g * k, tint.b * k))
+				_glazing(o, m, 0, 0.95, len, _h - 0.12, -0.02, maxi(1, roundi(len / 1.1)))
+				_face("dark", o, m, 0, _h - 0.14, len, _h, 0.015)
+			if level == 0:
+				_b.quad(_wall, p, p + u * w, p + u * w + n * out, p + n * out, col)
+		_:
+			_face(_wall, p, n, 0, 0, w, _h, 0, c)
+			_plates(p, n, w, c)
+
+func _outline(d: Dictionary) -> void:
+	if d["style"] == "custom":
+		_custom(d)
+		return
+	if d["style"] == "series":
+		_series(d)
+		return
+	var style: String = d["style"]
+	var levels := int(d["levels"])
+	var y0: float = d["y"]
+	var plinth := 0.0
+	match style:
+		"tower":
+			plinth = 1.1
+			_wall = ["panel_light", "tile", "beige", "panel"][int(d["id"]) % 4]
+			_accent = ["accent_blue", "accent_green", "accent"][int(d["id"]) % 3]
+		"public":
+			plinth = 0.6
+			_h = 3.3
+			_wall = ["panel_light", "beige", "tile"][int(d["id"]) % 3]
+		"shop":
+			_h = 4.0
+			_wall = "panel_light"
+		"cottage":
+			plinth = 0.4
+			_wall = ["brick", "beige", "white"][int(d["id"]) % 3]
+		"hall":
+			_h = 3.5
+			_wall = "beige"
+		_:
+			_h = 3.1
+			_wall = "brick" if style == "garage" else "panel_light"
+	var top := y0 + plinth + levels * _h
+	for ring: Array in d["rings"]:
+		for i in ring.size():
+			var a := Vector3(ring[i][0], 0, -ring[i][1])
+			var c: Array = ring[(i + 1) % ring.size()]
+			var e := Vector3(c[0], 0, -c[1])
+			var length := a.distance_to(e)
+			if length < 0.05:
+				continue
+			var u := (e - a) / length
+			var n := u.cross(Vector3.UP)
+			var at := func(y: float) -> Vector3: return a + Vector3.UP * y
+			var low: float = d["low"] - 1.0
+			if y0 + plinth > low:
+				_face("plinth", at.call(low), n, 0, 0, length, y0 + plinth - low, 0.04 if plinth > 0 else 0.0)
+			var count := maxi(1, roundi(length / (3.2 if style != "public" else 3.0)))
+			var w := length / count
+			for level in levels:
+				for k in count:
+					_outline_bay(style, at.call(y0 + plinth + level * _h) + u * w * k, n, w, level, k, count)
+			_face(_wall, at.call(top), n, 0, 0, length, 0.6, 0.06, Color(0.85, 0.85, 0.85))
+			_face(_wall, at.call(top) + u * length - n * 0.25, -n, 0, 0, length, 0.6, 0.0, Color(0.7, 0.7, 0.7))
+			_b.quad(_wall, at.call(top + 0.6) + n * 0.06, at.call(top + 0.6) + u * length + n * 0.06, at.call(top + 0.6) + u * length - n * 0.25, at.call(top + 0.6) - n * 0.25)
+	var roof: Array = d["roof"]
+	for i in range(0, roof.size(), 3):
+		_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
+
+func _outline_bay(style: String, p: Vector3, n: Vector3, w: float, level: int, k: int, count: int) -> void:
+	var tint := _tint()
+	if w < 2.2:
+		_face(_wall, p, n, 0, 0, w, _h, 0, tint)
+		return
+	match style:
+		"tower":
+			if count >= 3 and k % 4 == 1:
+				_loggia(p, n, w)
+			else:
+				_window(p, n, w, 1.9 if k % 3 == 0 else 1.4, 1.45, tint)
+				_joints(p, n, w)
+		"public":
+			_window(p, n, w, 2.1, 1.8, tint)
+		"garage":
+			_gate(p, n, w)
+		"cottage":
+			_window(p, n, w, 1.2, 1.3, tint)
+		"shop":
+			if level == 0:
+				_face("glass", p, n, 0, 0.3, w, 3.0, 0.0, tint)
+				_face("frame", p, n, 0, 0.2, w, 0.3, 0.02)
+				_face("frame", p, n, 0, 0.3, 0.06, 3.0, 0.02)
+				_face(_wall, p, n, 0, 0, w, 0.2, 0, tint)
+				_face(_wall, p, n, 0, 3.0, w, _h, 0.05, tint)
+			else:
+				_face(_wall, p, n, 0, 0, w, _h, 0, tint)
+				_joints(p, n, w)
+		"hall":
+			# Gates at the bottom, a band of windows above them, then a blank wall.
+			if level == 0:
+				_gate(p, n, w)
+			elif level == 1:
+				_window(p, n, w, w - 0.35, 1.3, tint)
+				_slab("roof", p + Vector3.UP.cross(n) * w / 2 + n * 0.35, n, Vector3(w, 0.14, 0.7))
+			else:
+				_face(_wall, p, n, 0, 0, w, _h, 0, tint)
+				_joints(p, n, w)
+		_:
+			if k == count / 2:
+				_window(p, n, w, 1.3, 1.2, tint)
+			else:
+				_face(_wall, p, n, 0, 0, w, _h, 0, tint)
+
+func _gate(p: Vector3, n: Vector3, w: float) -> void:
+	_face("brick", p, n, 0, 0, 0.3, _h, 0)
+	_face("brick", p, n, w - 0.3, 0, w, _h, 0)
+	_face("brick", p, n, 0.3, 2.5, w - 0.3, _h, 0)
+	var c := _rng.randf_range(0.7, 1.15)
+	_face("gate", p, n, 0.3, 0, w - 0.3, 2.5, -0.12, Color(c, c, c))
+	_face("joint", p, n, w / 2 - 0.02, 0, w / 2 + 0.02, 2.5, -0.11)
+	_face("joint", p, n, 0.3, 2.44, w - 0.3, 2.5, -0.10)
+
+## A box on a wall: center, length along the wall, height, thickness.
+func _slab(mat: String, at: Vector3, n: Vector3, size: Vector3, col := Color.WHITE) -> void:
+	_b.box(mat, at, size, col, Basis(Vector3.UP.cross(n), Vector3.UP, n))
+
+func _tint() -> Color:
+	var k := _rng.randf_range(0.9, 1.0)
+	return Color(k, k, k)
+
+func _facade(p: Vector3, n: Vector3, bays: Array, level: int) -> void:
+	var u := Vector3.UP.cross(n)
+	for bay: Array in bays:
+		var w: float = bay[1] * _k
+		match bay[0]:
+			"w2":
+				_window(p, n, w, 1.4, 1.45, _tint())
+				_joints(p, n, w)
+			"w3":
+				_window(p, n, w, 2.05, 1.45, _tint())
+				_joints(p, n, w)
+			"mural":
+				if level > 0:
+					_window(p, n, w, 1.4, 1.45, _tint())
+				else:
+					_face(_wall, p, n, 0, 0, w, _h, 0)
+				_joints(p, n, w)
+			"s":
+				if level > 0:
+					_window(p, n, w, 0.8, 0.75, _tint(), 1.4)
+				else:
+					_face(_wall, p, n, 0, 0, w, _h, 0)
+				_joints(p, n, w)
+			"x":
+				_face(_wall, p, n, 0, 0, w, _h, 0, _tint())
+				_joints(p, n, w)
+			"yl", "yr":
+				_niche(p, n, w, level, bay[0] == "yl")
+			"arch":
+				if level > 1:
+					_facade(p, n, [["w2", bay[1] / 2], ["w2", bay[1] / 2]], level)
+			"l":
+				_loggia(p, n, w)
+			"st":
+				_stair(p, n, w, level)
+		p += u * w
+
+## The staircase: white pilasters, orange stripes and two narrow strips of windows, as on the photo of 33 k1.
+func _stair(p: Vector3, n: Vector3, w: float, level: int) -> void:
+	var s := w / 3.6
+	var u := Vector3.UP.cross(n)
+	for e: Array in [[0.0, 0.4, "white", 0.1], [0.4, 0.95, "accent", 0.0], [1.7, 1.9, "white", 0.14], [2.65, 3.2, "accent", 0.0], [3.2, 3.6, "white", 0.1]]:
+		var mat: String = "white" if e[2] == "white" else _accent
+		_face(mat, p, n, e[0] * s, 0, e[1] * s, _h, e[3])
+		if e[3] > 0:
+			for x: float in [e[0] * s, e[1] * s]:
+				var o := p + u * x
+				var c := Color(0.8, 0.8, 0.8)
+				_b.quad(mat, o, o + n * e[3], o + n * e[3] + Vector3.UP * _h, o + Vector3.UP * _h, c)
+				_b.quad(mat, o + n * e[3], o, o + Vector3.UP * _h, o + n * e[3] + Vector3.UP * _h, c)
+	for e: Array in [[0.95, 1.7], [1.9, 2.65]]:
+		var a: float = e[0] * s
+		var b: float = e[1] * s
+		if level == 0:
+			_face(_wall, p, n, a, 0, b, _h, 0.0, Color(0.9, 0.9, 0.9))
+			continue
+		_face(_accent, p, n, a, 0, b, 0.55, 0.0)
+		_face("white", p, n, a, 0.55, b, 0.66, 0.02)
+		_glazing(p, n, a, 0.66, b, _h, -0.08, 1)
+
+func _face(mat: String, p: Vector3, n: Vector3, u0: float, v0: float, u1: float, v1: float, d: float, col := Color.WHITE) -> void:
+	var u := Vector3.UP.cross(n)
+	var o := p + n * d
+	_b.quad(mat, o + u * u0 + Vector3.UP * v0, o + u * u1 + Vector3.UP * v0,
+		o + u * u1 + Vector3.UP * v1, o + u * u0 + Vector3.UP * v1, col)
+
+func _joints(p: Vector3, n: Vector3, w: float) -> void:
+	_face(_seam, p, n, 0, 0, w, 0.07, 0.012)
+	_face(_seam, p, n, 0, 0, 0.07, _h, 0.012)
+
+## A wall panel with a real recess, a white frame and glass.
+func _window(p: Vector3, n: Vector3, w: float, ww: float, wh: float, col: Color, lo := 0.85) -> void:
+	var u := Vector3.UP.cross(n)
+	ww = minf(ww, w - 0.3)
+	var a := (w - ww) / 2
+	var b := a + ww
+	var hi := lo + wh
+	_face(_wall, p, n, 0, 0, w, lo, 0, col)
+	_face(_wall, p, n, 0, hi, w, _h, 0, col)
+	_face(_wall, p, n, 0, lo, a, hi, 0, col)
+	_face(_wall, p, n, b, lo, w, hi, 0, col)
+	var r := 0.15
+	var bl := p + u * a + Vector3.UP * lo
+	var br := p + u * b + Vector3.UP * lo
+	var tl := p + u * a + Vector3.UP * hi
+	var tr := p + u * b + Vector3.UP * hi
+	var back := -n * r
+	var dark := col * 0.8
+	_b.quad(_wall, bl, br, br + back, bl + back, dark)
+	_b.quad(_wall, tl + back, tr + back, tr, tl, dark)
+	_b.quad(_wall, bl, bl + back, tl + back, tl, dark)
+	_b.quad(_wall, br + back, br, tr, tr + back, dark)
+	_glazing(p, n, a, lo, b, hi, -r, 1 if ww < 1.0 else 2 if ww < 1.7 else 3)
+	_slab(_frame, (bl + br) / 2 + n * 0.04, n, Vector3(ww + 0.1, 0.03, 0.14))
+	if ww > 1.0 and ww < 1.7 and _rng.randf() < 0.08:
+		var ac := br + u * 0.5 + n * 0.2 + Vector3.UP * 0.1
+		_slab("frame", ac, n, Vector3(0.8, 0.55, 0.3), Color(0.8, 0.8, 0.78))
+		_face("joint", ac, n, -0.25, -0.2, 0.15, 0.2, 0.155)
+
+func _glazing(p: Vector3, n: Vector3, a: float, lo: float, b: float, hi: float, d: float, panes: int) -> void:
+	var kind := _rng.randf()
+	var glass := "glass"
+	if kind < 0.3:
+		glass = "lit" if kind < 0.19 else "lit_cold"
+	elif kind < 0.5:
+		glass = "curtain"
+	var dim := _rng.randf_range(0.7, 1.0)
+	_face(glass, p, n, a, lo, b, hi, d, Color(dim, dim, dim))
+	var t := 0.065
+	var f := d + 0.03
+	_face(_frame, p, n, a, lo, b, lo + t, f)
+	_face(_frame, p, n, a, hi - t, b, hi, f)
+	_face(_frame, p, n, a, lo, a + t, hi, f)
+	_face(_frame, p, n, b - t, lo, b, hi, f)
+	for k in range(1, panes):
+		var m := lerpf(a, b, float(k) / panes)
+		_face(_frame, p, n, m - 0.04, lo, m + 0.04, hi, f)
+
+func _loggia(p: Vector3, n: Vector3, w: float) -> void:
+	var u := Vector3.UP.cross(n)
+	var deep := 1.25
+	var back := -n * deep
+	var up := Vector3.UP * _h
+	var inner := Color(0.85, 0.85, 0.85)
+	for e: float in [0.0, w - 0.28]:
+		_face("white", p, n, e, 0, e + 0.28, _h, 0.02)
+	_b.quad(_wall, p, p + back, p + back + up, p + up, inner)
+	_b.quad(_wall, p + u * w + back, p + u * w, p + u * w + up, p + u * w + back + up, inner)
+	_b.quad(_wall, p, p + u * w, p + u * w + back, p + back, inner * 0.8)
+	_b.quad(_wall, p + back + up, p + u * w + back + up, p + u * w + up, p + up, inner)
+	_face(_wall, p, n, 0, 0, w, _h, -deep, inner)
+	_face(_seam, p, n, 0, 0, w, 0.16, 0.015)
+	_slab(_accent if _rng.randf() < 0.8 else "white", p + u * w / 2 + Vector3.UP * 0.6 - n * 0.04, n, Vector3(w - 0.56, 0.95, 0.1))
+	if _rng.randf() < 0.72:
+		_glazing(p, n, 0.28, 1.07, w - 0.28, _h - 0.12, -0.06, 4)
+	else:
+		_glazing(p, n, 0.9, 0.2, minf(2.5, w - 0.4), 2.2, -deep + 0.03, 2)
+
+func _entrance(x: float, z: float) -> void:
+	# Porch, two steps, canopy, metal door and a lamp above it.
+	_b.box("plinth", Vector3(x, 0.24, z + 1.2), Vector3(3.6, 0.5, 2.4))
+	_b.box("plinth", Vector3(x, 0.08, z + 2.6), Vector3(3.0, 0.32, 0.5))
+	_b.box("white", Vector3(x, 3.15, z + 1.2), Vector3(3.8, 0.22, 2.6), Color(0.9, 0.9, 0.9))
+	for s: float in [-1.0, 1.0]:
+		_b.box(_accent, Vector3(x + s * 1.75, 1.8, z + 0.9), Vector3(0.14, 2.65, 1.8))
+	_b.box("door", Vector3(x - 0.35, 1.58, z + 0.17), Vector3(1.15, 2.15, 0.1))
+	_b.box("metal", Vector3(x + 0.12, 1.5, z + 0.25), Vector3(0.05, 0.4, 0.06))
+	_b.box("metal", Vector3(x + 0.6, 1.65, z + 0.17), Vector3(0.22, 0.32, 0.05))
+	_b.box("lamp", Vector3(x, 3.0, z + 1.2), Vector3(0.5, 0.06, 0.2))
+	_b.box("wood", Vector3(x + 3.2, 0.5, z + 1.4), Vector3(1.6, 0.06, 0.42))
+	for s: float in [-0.65, 0.65]:
+		_b.box("metal", Vector3(x + 3.2 + s, 0.24, z + 1.4), Vector3(0.06, 0.5, 0.36))
+	_b.box("metal", Vector3(x + 4.4, 0.35, z + 1.4), Vector3(0.36, 0.6, 0.36))
+
+## A bent panel house: walls with their own lists of bays, passages for cars and painted entrances.
+func _series(d: Dictionary) -> void:
+	var y0: float = d["y"]
+	var levels := int(d["levels"])
+	var top := y0 + PLINTH + levels * _h
+	var low: float = d["low"] - 1.0
+	_accent = "accent"
+	_seam = "joint"
+	var door := 0
+	for wall: Dictionary in d["walls"]:
+		var a := Vector3(wall["a"][0], 0, -wall["a"][1])
+		var u := Vector3(wall["b"][0], 0, -wall["b"][1]) - a
+		var length := u.length()
+		u /= length
+		var n := u.cross(Vector3.UP)
+		for level in levels:
+			# The ground floor is painted white, the rest is bare concrete.
+			_wall = "white" if level == 0 else "panel_light"
+			_facade(a + Vector3.UP * (y0 + PLINTH + level * _h), n, wall["bays"], level)
+		_wall = "panel_light"
+		var x := 0.0
+		for bay: Array in wall["bays"]:
+			var o := a + u * x
+			var w: float = bay[1]
+			if bay[0] == "arch":
+				_arch(o + Vector3.UP * y0, n, w, d["arch"][0], d["arch"][1], low - y0)
+				if wall["front"]:
+					var s := o - u * 2.75 + Vector3.UP * (y0 + 3.62) + n * 0.05
+					_b.picture("sign_22k1", s, s + u * 2.4, s + u * 2.4 + Vector3.UP * 0.45, s + Vector3.UP * 0.45)
+			else:
+				_face("dark", o + Vector3.UP * low, n, 0, 0, w, y0 + PLINTH - low, 0.04)
+			if bay[0] == "st":
+				_painted_entrance(o + u * w / 2 + Vector3.UP * y0, n, door)
+				door += 1
+				var turn := Basis(u, Vector3.UP, n)
+				var r := o + u * w / 2 - n * 3.6
+				_b.box(_wall, r + Vector3.UP * (top + 1.5), Vector3(6.5, 2.9, 5.5), Color(0.86, 0.86, 0.86), turn)
+				_b.box("roof", r + Vector3.UP * (top + 3.0), Vector3(6.8, 0.15, 5.8), Color.WHITE, turn)
+			x += w
+		var t := a + Vector3.UP * top
+		_face(_wall, t, n, 0, 0, length, 0.6, 0.06, Color(0.85, 0.85, 0.85))
+		_face(_wall, t + u * length - n * 0.25, -n, 0, 0, length, 0.6, 0.0, Color(0.7, 0.7, 0.7))
+		t += Vector3.UP * 0.6
+		_b.quad(_wall, t + n * 0.06, t + u * length + n * 0.06, t + u * length - n * 0.25, t - n * 0.25)
+	var roof: Array = d["roof"]
+	for i in range(0, roof.size(), 3):
+		_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
+	# Inside the passages: a dark base, white paint, turquoise above it.
+	for q: Array in d["passages"]:
+		var p: Array[Vector3] = []
+		for c: Array in q:
+			p.append(Vector3(c[0], y0, -c[1]))
+		var h: float = d["arch"][1]
+		for e: Array in [[p[0], p[3]], [p[2], p[1]]]:
+			for band: Array in [[low - y0, 0.6, "dark", Color.WHITE], [0.6, 1.9, "white", Color.WHITE], [1.9, h, "granite", Color(0.62, 0.8, 0.79)]]:
+				var lo: Vector3 = Vector3.UP * band[0]
+				var hi: Vector3 = Vector3.UP * band[1]
+				_b.quad(band[2], e[0] + lo, e[1] + lo, e[1] + hi, e[0] + hi, band[3])
+		var up := Vector3.UP * h
+		_b.quad("granite", p[0] + up, p[3] + up, p[2] + up, p[1] + up, Color(0.62, 0.8, 0.79))
+		_b.box("lamp", (p[0] + p[2]) / 2 + up - Vector3.UP * 0.05, Vector3(0.5, 0.1, 0.5))
+
+## The mouth of a passage: rough stones around it and a yellow band above.
+func _arch(p: Vector3, n: Vector3, w: float, gap: float, h: float, low: float) -> void:
+	var u := Vector3.UP.cross(n)
+	var side := (w - gap) / 2
+	var top := PLINTH + _h * 2
+	_face(_wall, p, n, 0, low, side, top, 0)
+	_face(_wall, p, n, w - side, low, w, top, 0)
+	_face(_wall, p, n, side, h, w - side, top, 0)
+	var y := 0.0
+	while y < h + 0.4:
+		var sh := minf(0.36, h + 0.45 - y)
+		var over := y + sh > h
+		if over:
+			sh = h + 0.45 - y
+		for part: Array in [[0.0, w]] if over else [[0.0, side], [w - side, w]]:
+			var x: float = part[0]
+			while x < part[1] - 0.01:
+				var sw := _rng.randf_range(0.34, 0.58)
+				if part[1] - x - sw < 0.25:
+					sw = part[1] - x
+				var c := Color(0.5, 0.4, 0.37).lerp([Color(0.68, 0.6, 0.55), Color(0.36, 0.27, 0.26), Color(0.7, 0.56, 0.36)][_rng.randi() % 3], _rng.randf_range(0.1, 0.8))
+				_slab("granite", p + u * (x + sw / 2) + Vector3.UP * (y + sh / 2) + n * 0.03, n, Vector3(sw - 0.025, sh - 0.025, _rng.randf_range(0.1, 0.17)), c)
+				x += sw
+		_face("joint", p, n, 0, y, side, y + sh, 0.04)
+		_face("joint", p, n, w - side, y, w, y + sh, 0.04)
+		if over:
+			_face("joint", p, n, 0, y, w, y + sh, 0.04)
+		y += sh
+	_slab("granite", p + u * w / 2 + Vector3.UP * (h + 1.05), n, Vector3(w, 1.2, 0.1), Color(0.84, 0.62, 0.25))
+
+## An entrance of 22 k1: a blue lobby behind a red lattice, a door inside a big painting, a long grey canopy.
+func _painted_entrance(p: Vector3, n: Vector3, index: int) -> void:
+	var u := Vector3.UP.cross(n)
+	var put := func(mat: String, x: float, y: float, z: float, size: Vector3, col := Color.WHITE) -> void:
+		_slab(mat, p + u * x + Vector3.UP * y + n * z, n, size, col)
+	var blue := Color(0.1, 0.24, 0.55)
+	var red := Color(0.6, 0.17, 0.1)
+	put.call("plinth", 1.75, -0.2, 1.25, Vector3(7.5, 0.84, 2.5))
+	put.call("panel", 1.75, 3.02, 1.35, Vector3(7.7, 0.44, 2.7), Color(0.72, 0.74, 0.75))
+	for y: float in [2.86, 3.0, 3.14]:
+		put.call("joint", 1.75, y, 2.7, Vector3(7.7, 0.015, 0.02))
+	# The lobby.
+	put.call("granite", -0.1, 1.5, 0.06, Vector3(3.4, 2.6, 0.12), blue)
+	put.call("granite", -1.8, 1.5, 0.8, Vector3(0.16, 2.6, 1.6), blue)
+	put.call("granite", 1.72, 1.5, 0.85, Vector3(0.34, 2.6, 1.7), blue)
+	put.call("door", 0.75, 1.25, 0.14, Vector3(1.0, 2.05, 0.06))
+	for x: float in [-1.68, -1.05, -0.3, 0.3, 0.75]:
+		put.call("granite", x, 1.5, 1.55, Vector3(0.055, 2.6, 0.055), red)
+	for e: Array in [[-0.47, 0.35, 2.45], [-0.47, 2.35, 2.45], [-1.36, 1.35, 0.65], [0.52, 0.95, 0.45], [0.52, 1.9, 0.45]]:
+		put.call("granite", e[0], e[1], 1.55, Vector3(e[2], 0.055, 0.055), red)
+	put.call("wood", -0.65, 1.5, 1.6, Vector3(1.15, 1.25, 0.05))
+	put.call("frame", -0.65, 1.5, 1.63, Vector3(1.03, 1.13, 0.02))
+	for i in 7:
+		var c := Color.from_hsv(_rng.randf(), _rng.randf_range(0.2, 0.7), _rng.randf_range(0.5, 0.95))
+		put.call("frame", -1.0 + (i % 3) * 0.34, 1.84 - (i / 3) * 0.36, 1.645, Vector3(0.28, 0.3, 0.01), c)
+	# The painting with the door in it.
+	put.call("white", 3.5, 1.5, 0.08, Vector3(3.24, 2.6, 0.16))
+	var o := p + u * 1.9 + Vector3.UP * 0.22 + n * 0.17
+	_b.picture("mural_%d" % (index % 4), o, o + u * 3.2, o + u * 3.2 + Vector3.UP * 2.56, o + Vector3.UP * 2.56)
+	for e: Array in [[3.0, 1.27, 0.02, 2.1], [4.0, 1.27, 0.02, 2.1], [3.5, 2.32, 1.02, 0.02]]:
+		put.call("joint", e[0], e[1], 0.175, Vector3(e[2], e[3], 0.02))
+	put.call("metal", 3.9, 1.25, 0.21, Vector3(0.04, 0.35, 0.05))
+	put.call("metal", 2.8, 1.6, 0.19, Vector3(0.16, 0.26, 0.05))
+	put.call("granite", 5.3, 1.5, 2.35, Vector3(0.12, 2.6, 0.12), blue)
+	put.call("lamp", 2.6, 2.77, 1.3, Vector3(0.5, 0.06, 0.2))
+	# A bench and a bin.
+	put.call("wood", 2.25, 0.65, 1.1, Vector3(0.45, 0.06, 1.5))
+	put.call("wood", 2.02, 1.0, 1.1, Vector3(0.05, 0.35, 1.5))
+	for z: float in [0.5, 1.7]:
+		put.call("metal", 2.2, 0.42, z, Vector3(0.4, 0.42, 0.06))
+	put.call("metal", -1.2, 0.5, 2.2, Vector3(0.38, 0.6, 0.38))
+	# A flower bed behind a low green fence.
+	var green := Color(0.1, 0.42, 0.3)
+	for k in 14:
+		for x: float in [5.95, 7.75]:
+			put.call("granite", x, 0.38, 0.35 + k * 0.19, Vector3(0.03, 0.55, 0.12), green)
+	for k in 10:
+		put.call("granite", 5.98 + k * 0.193, 0.38, 2.95, Vector3(0.12, 0.55, 0.03), green)
+	for x: float in [5.98, 7.72]:
+		put.call("granite", x, 0.45, 1.6, Vector3(0.03, 0.06, 2.6), green)
+	put.call("granite", 6.85, 0.45, 2.92, Vector3(1.8, 0.06, 0.03), green)

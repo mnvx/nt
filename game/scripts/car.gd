@@ -1,0 +1,184 @@
+class_name Car
+extends VehicleBody3D
+## Keyboard car: real suspension, but the steering and the grip help the player.
+## Change these numbers and start the game again to tune the feel.
+
+const POWER := 52000.0           # W, 71 hp minus the losses, like VAZ-21074
+const MAX_FORCE := 4300.0        # N, limits the pull at low speed
+const BRAKE := 21.0
+const HANDBRAKE := 32.0
+const REVERSE_FORCE := 2600.0
+const PAINT := Color(0.2, 0.045, 0.22)   # the factory color "Baklazhan"
+const STEER_SLOW := 0.58         # rad, at a standstill
+const SIDE := 7.5                # m/s2, how hard full steering turns the car at speed. Keep it below GRIP * 9.8
+const GRIP := 0.95               # above about 1.3 the tires hold so well that the car rolls over instead of sliding
+const WHEEL_BASE := 2.44         # m
+const YAW_INERTIA := 1800.0      # kg m2
+const STEER_IN := 1.7            # rad/s, how fast the wheels turn
+const STEER_BACK := 3.0          # rad/s, how fast they return
+
+var driven := false
+var speed := 0.0                 # m/s, positive is forward
+var head_lights: Array[SpotLight3D] = []
+var _wheels: Array[VehicleWheel3D] = []
+var _tail_glass: StandardMaterial3D
+var _lamp_glass: StandardMaterial3D
+
+func _ready() -> void:
+	mass = 1100.0          # with a driver
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3(0, 0.26, 0.1)      # lower than in the real car, against rolling over
+	angular_damp = 0.6
+	var model: Node3D = load("res://models/lada.glb").instantiate()
+	add_child(model)
+	var looks := _materials()
+	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		for i in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(i, looks[mi.mesh.surface_get_material(i).resource_name])
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.62, 0.7, 4.1)
+	shape.shape = box
+	shape.position = Vector3(0, 0.67, 0)
+	add_child(shape)
+	var cabin := CollisionShape3D.new()
+	var cabin_box := BoxShape3D.new()
+	cabin_box.size = Vector3(1.3, 0.42, 1.9)
+	cabin.shape = cabin_box
+	cabin.position = Vector3(0, 1.2, -0.3)
+	add_child(cabin)
+	for wheel_name: String in ["WheelFrontL", "WheelFrontR", "WheelRearL", "WheelRearR"]:
+		_add_wheel(model, wheel_name)
+	for x: float in [-0.53, 0.53]:
+		var l := SpotLight3D.new()
+		l.position = Vector3(x, 0.67, 2.02)
+		l.rotation = Vector3(deg_to_rad(-4), PI, 0)
+		l.spot_range = 45.0
+		l.spot_angle = 32.0
+		l.light_energy = 9.0
+		l.light_color = Color(1, 0.95, 0.86)
+		l.shadow_enabled = x > 0
+		l.visible = false
+		add_child(l)
+		head_lights.append(l)
+
+## The model has plain colors in its vertices. The names come from proto/car.py.
+func _materials() -> Dictionary:
+	var out := {}
+	for k: String in ["paint", "matte", "shiny", "reflector", "tail", "glass", "lamp_glass", "tail_glass"]:
+		var m := StandardMaterial3D.new()
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.vertex_color_use_as_albedo = k in ["matte", "shiny"]
+		m.roughness = 0.75
+		out[k] = m
+	out["paint"].albedo_color = PAINT
+	out["paint"].metallic = 0.35
+	out["paint"].roughness = 0.35
+	out["paint"].clearcoat_enabled = true
+	out["paint"].clearcoat = 0.8
+	out["paint"].clearcoat_roughness = 0.08
+	out["shiny"].metallic = 0.7
+	out["shiny"].roughness = 0.25
+	out["reflector"].albedo_color = Color(0.85, 0.87, 0.88)
+	out["reflector"].metallic = 0.9
+	out["reflector"].roughness = 0.2
+	out["tail"].albedo_color = Color(0.5, 0.02, 0.01)
+	for k: String in ["glass", "lamp_glass", "tail_glass"]:
+		out[k].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		out[k].roughness = 0.04
+		out[k].metallic_specular = 0.7
+	out["glass"].albedo_color = Color(0.03, 0.045, 0.045, 0.38)
+	out["lamp_glass"].albedo_color = Color(0.8, 0.83, 0.85, 0.35)
+	out["tail_glass"].albedo_color = Color(0.45, 0.02, 0.015, 0.75)
+	_lamp_glass = out["lamp_glass"]
+	_tail_glass = out["tail_glass"]
+	return out
+
+func _add_wheel(model: Node3D, wheel_name: String) -> void:
+	var visual: Node3D = model.find_child(wheel_name, true, false)
+	var at := _local(visual, model)
+	var radius := maxf(at.origin.y, 0.28)
+	var w := VehicleWheel3D.new()
+	w.name = wheel_name
+	w.wheel_radius = radius
+	w.wheel_rest_length = 0.16
+	w.suspension_travel = 0.22
+	w.suspension_stiffness = 27.0
+	w.suspension_max_force = 16000.0
+	w.damping_compression = 2.2
+	w.damping_relaxation = 3.1
+	w.wheel_friction_slip = GRIP if wheel_name.contains("Front") else GRIP * 1.1     # the rear holds better, against spinning
+	w.use_as_steering = wheel_name.contains("Front")
+	w.use_as_traction = wheel_name.contains("Rear")
+	w.position = at.origin + Vector3(0, 0.16 - 0.09, 0)     # 9 cm is how far the springs give under the weight
+	add_child(w)
+	visual.get_parent().remove_child(visual)
+	w.add_child(visual)
+	visual.transform = Transform3D(at.basis, Vector3.ZERO)
+	_wheels.append(w)
+
+func _local(n: Node3D, root: Node3D) -> Transform3D:
+	var t := n.transform
+	var p := n.get_parent()
+	while p != root and p is Node3D:
+		t = p.transform * t
+		p = p.get_parent()
+	return root.transform * t
+
+func _physics_process(delta: float) -> void:
+	speed = linear_velocity.dot(global_basis.z)
+	var gas := 0.0
+	var turn := 0.0
+	var hand := not driven
+	if driven:
+		gas = Yard.axis(KEY_S, KEY_W)
+		turn = Yard.axis(KEY_D, KEY_A)
+		hand = Input.is_physical_key_pressed(KEY_SPACE)
+	# The faster the car, the less the wheels turn: just enough for a turn with the side pull SIDE.
+	var limit := minf(STEER_SLOW, atan(WHEEL_BASE * SIDE / maxf(speed * speed, 1.0)))
+	var rate := STEER_BACK if turn == 0.0 or signf(turn) != signf(steering) else STEER_IN
+	steering = move_toward(steering, turn * limit, rate * delta)
+	var force := 0.0
+	var stop := 0.0
+	if gas > 0.0:
+		if speed < -0.5:
+			stop = BRAKE
+		else:
+			force = minf(MAX_FORCE, POWER / maxf(absf(speed), 1.0))
+	elif gas < 0.0:
+		if speed > 0.5:
+			stop = BRAKE
+		elif speed > -9.0:
+			force = -REVERSE_FORCE
+	else:
+		stop = 1.5
+	if hand:
+		stop = maxf(stop, HANDBRAKE)
+	engine_force = force / 2.0             # rear wheels only
+	brake = stop
+	var glow := (1.0 if head_lights[0].visible else 0.0) + (2.5 if driven and stop >= BRAKE else 0.0)
+	_tail_glass.emission_enabled = glow > 0.0
+	_tail_glass.emission = Color(1, 0.03, 0.01)
+	_tail_glass.emission_energy_multiplier = glow
+	# Without a steering key the car keeps its heading, so it does not wander at speed.
+	if turn == 0.0 and absf(steering) < 0.01 and absf(speed) > 2.0:
+		# Only with a torque: writing angular_velocity here every tick cancels the work of the springs,
+		# the lean stays after a turn and the car falls on its side.
+		apply_torque(-global_basis.y * angular_velocity.dot(global_basis.y) * YAW_INERTIA * 6.0)
+	# Air drag.
+	apply_central_force(-linear_velocity * linear_velocity.length() * 0.52)
+
+func put_back() -> void:
+	var forward := Vector3(global_basis.z.x, 0, global_basis.z.z).normalized()
+	global_transform = Transform3D(Basis.looking_at(-forward), global_position + Vector3.UP * 1.2)
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	reset_physics_interpolation()
+
+func set_lights(on: bool) -> void:
+	for l in head_lights:
+		l.visible = on
+	_lamp_glass.emission_enabled = on
+	_lamp_glass.emission = Color(1, 0.93, 0.8)
+	_lamp_glass.emission_energy_multiplier = 3.0
