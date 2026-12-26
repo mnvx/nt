@@ -13,12 +13,14 @@ var env := Environment.new()
 var sky := PanoramaSkyMaterial.new()
 var sun := DirectionalLight3D.new()
 var cam := Camera3D.new()
-var car: Car
+var cars: Array[Car] = []
+var car: Car                    # the one the player drives, or drove last
 var walker: Walker
 var hud := Label.new()
 var time_of_day := 2
 var quality := 2
 var in_car := false
+var _apart := 0.0               # s, until the walker and the car can touch again
 var cam_mode := 0
 var look := Vector2.ZERO
 var look_idle := 9.0
@@ -475,13 +477,17 @@ func _ready() -> void:
 	world.setup(mats, _things())
 	add_child(world)
 	world.load_now(Vector3(0, 0, -12))
-	car = Car.new()
-	car.position = at(-2, 12.4, 0.5)
-	car.rotation.y = -PI / 2 + deg_to_rad(12.0)
-	add_child(car)
+	# The last places in the row by the house, nose to the house. free_spots in corrections.json keeps them empty.
+	for p: Array in [["lada", -18.49, 18.62], ["fusion", -21.08, 18.07], ["creta", -23.67, 17.51]]:
+		var c := Car.make(p[0])
+		c.position = at(p[1], p[2], 0.5)
+		c.rotation.y = 0.211
+		add_child(c)
+		cars.append(c)
+	car = cars[0]
 	walker = Walker.new()
-	walker.position = at(-4, 9.6, 0.5)
-	walker.rotation.y = 0.5
+	walker.position = at(-16.0, 16.5, 0.5)     # by the car, looking at it
+	walker.rotation.y = 0.87
 	add_child(walker)
 	cam.fov = 68.0
 	cam.near = 0.08
@@ -530,7 +536,13 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_E: toggle_car()
 
 ## Nobody leaves the map and nobody drives into a tile that is not ready yet.
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	if _apart > 0.0 and not in_car:
+		_apart -= delta
+		if _apart <= 0.0:
+			for c in cars:
+				walker.remove_collision_exception_with(c)
+				c.remove_collision_exception_with(walker)
 	var body: Node3D = car if in_car else walker
 	var v: Vector3 = car.linear_velocity if in_car else walker.velocity
 	var p := body.global_position
@@ -559,20 +571,55 @@ func _turn(d: Vector2) -> void:
 		walker.reset_physics_interpolation()
 		walker.pitch = clampf(walker.pitch + d.y, -1.45, 1.45)
 
+## A free place by the car: the driver's side, the other side, behind, in front.
+func _way_out() -> Vector3:
+	var size: AABB = car.spec.body
+	var ask := PhysicsShapeQueryParameters3D.new()
+	var man := CapsuleShape3D.new()
+	man.radius = 0.28
+	man.height = 1.5
+	ask.shape = man
+	ask.exclude = [car.get_rid(), walker.get_rid()]
+	var first := Vector3.INF
+	for d: Vector3 in [Vector3(size.end.x + 0.45, 0, 0), Vector3(-size.end.x - 0.45, 0, 0), Vector3(0, 0, size.position.z - 0.6), Vector3(0, 0, size.end.z + 0.6)]:
+		var p := car.global_position + car.global_basis * d
+		p.y = maxf(ground_y(p.x, p.z), car.global_position.y - 0.4) + 0.3
+		if first == Vector3.INF:
+			first = p
+		ask.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP * 1.0)
+		if get_world_3d().direct_space_state.intersect_shape(ask, 1).is_empty():
+			return p
+	return first
+
 func toggle_car() -> void:
 	if in_car:
 		if absf(car.speed) > 1.5:
 			return
 		in_car = false
-		var side := car.global_position + car.global_basis.x * 1.7
-		side.y = maxf(ground_y(side.x, side.z), car.global_position.y - 0.4) + 0.3
-		walker.global_position = side
+		walker.global_position = _way_out()
 		walker.rotation.y = car.global_rotation.y + PI
 		walker.velocity = Vector3.ZERO
 		walker.reset_physics_interpolation()
-	elif walker.global_position.distance_to(car.global_position) < 3.6:
+	else:
+		var near := cars[0]
+		for c in cars:
+			if walker.global_position.distance_to(c.global_position) < walker.global_position.distance_to(near.global_position):
+				near = c
+		if walker.global_position.distance_to(near.global_position) > 3.6:
+			return
+		if near != car:            # only one car has its lights on, they are costly
+			var lit := car.head_lights[0].visible
+			car.set_lights(false)
+			car = near
+			car.set_lights(lit)
 		in_car = true
 		look = Vector2.ZERO
+		# The walker jumps to a far place and back. For the physics that is a hit at a huge speed,
+		# it could throw the car away when the player gets out.
+		_apart = 0.2
+		for c in cars:
+			walker.add_collision_exception_with(c)
+			c.add_collision_exception_with(walker)
 		walker.global_position = Vector3(0, -40, 0)
 	car.driven = in_car
 	walker.active = not in_car
@@ -598,7 +645,7 @@ func update_camera(delta: float) -> void:
 	if look_idle > 2.0 and absf(car.speed) > 1.0:
 		look = look.lerp(Vector2.ZERO, minf(1, delta * 2.5))
 	if cam_mode == 1:
-		cam.global_transform = t * Transform3D(Basis(Vector3.UP, PI + look.x) * Basis(Vector3.RIGHT, look.y), Vector3(0, 1.22, 0.75))
+		cam.global_transform = t * Transform3D(Basis(Vector3.UP, PI + look.x) * Basis(Vector3.RIGHT, look.y), car.spec.eye)
 		cam.fov = 72.0
 		return
 	var yaw := atan2(t.basis.z.x, t.basis.z.z) + look.x

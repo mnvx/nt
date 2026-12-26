@@ -556,7 +556,7 @@ def make_tile(key, snap=False):
                 f = affinity.translate(affinity.rotate(box(-0.95, -2.25, 0.95, 2.25), ang, origin=(0, 0), use_radians=True), x, y)
                 if not zone.contains(f) or f.distance(allb) < 1 or any(f.distance(o) < 0.45 for o in taken[-60:]): continue
                 taken.append(f)
-                if rnd.random() < 0.72: cars_.append((x - ox, oy - y, ang + (math.pi if rnd.random() < .5 else 0)))
+                if rnd.random() < 0.72 and not any(math.dist((x, y), q) < 1.3 for q in fix.get('free_spots', [])): cars_.append((x - ox, oy - y, ang + (math.pi if rnd.random() < .5 else 0)))
     if cars_: pk.add('cars', cars_, '<f4')
     # trees: rows from the corrections, woods, single ones in the yards
     wd = unary_union([wood[q] for q in woodt.query(tile)]).intersection(tile) if len(woodt.query(tile)) else Polygon()

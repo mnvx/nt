@@ -12,6 +12,10 @@
 # Скачанные данные карты: proto/fetch.py
 /data/cache/
 
+# Исходные модели машин, 84 МБ. Игре нужны только сжатые из game/models: proto/car.py.
+# Где скачать: game/CREDITS.md
+/data/models/
+
 # Собранная карта: proto/world.py
 /game/data/tiles/
 

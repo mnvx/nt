@@ -2,6 +2,8 @@ extends Node
 ## Runs in the container only: saves pictures from fixed places and checks driving and walking.
 ## Start: godot --path game -- --shot [--drive] [--out=<folder>] [--only=<name>]
 
+var kind := "lada"
+
 func _ready() -> void:
 	var yard: Yard = get_parent()
 	var out := "/tmp"
@@ -11,6 +13,15 @@ func _ready() -> void:
 			out = a.substr(6)
 		if a.begins_with("--only="):
 			only = a.substr(7)
+		if a.begins_with("--car="):      # the same checks for another car
+			kind = a.substr(6)
+	for c in yard.cars:
+		if c.kind == kind:
+			yard.car = c
+	if OS.get_cmdline_user_args().has("--cars"):
+		await _cars(yard)
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--places"):
 		await _places(yard)
 		get_tree().quit()
@@ -27,6 +38,10 @@ func _ready() -> void:
 		await _arches(yard)
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("--park"):
+		await _park(yard)
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--roll"):
 		await _roll(yard)
 		get_tree().quit()
@@ -37,6 +52,10 @@ func _ready() -> void:
 		return
 	if OS.get_cmdline_user_args().has("--drive"):
 		await _drive(yard)
+		get_tree().quit()
+		return
+	if OS.get_cmdline_user_args().has("--look"):
+		await _look(yard, out, only)
 		get_tree().quit()
 		return
 	# Name, camera [east, north, height above the ground], target, time, quality.
@@ -51,10 +70,15 @@ func _ready() -> void:
 		["back_day", [-20, -40, 1.8], [30, -4, 10], 1, 2],
 		["above_day", [-120, -130, 95.0], [0, 10, 0], 1, 2],
 		["wall_day", [-73, -12, 1.8], [-50, 14, 1.5], 1, 2],
-		["car_front", [2.6, 7.6, 1.5], [-2, 12.4, 0.6], 1, 2],
-		["car_back", [-7.6, 15.2, 1.6], [-2, 12.4, 0.6], 1, 2],
-		["car_night", [-7.6, 8.6, 1.4], [-2, 12.4, 0.6], 2, 2],
-		["car_side", [-1.0, 6.4, 0.9], [-2, 12.4, 0.7], 1, 3],
+		["start", [-15.4, 16.0, 1.7], [-18.5, 18.6, 0.8], 1, 2],
+		["start_row", [-9, 8, 5], [-24, 17, 0.5], 1, 2],
+		["cars_nose", [-17, 9.5, 2.0], [-21.5, 17.5, 0.6], 1, 2],
+		["cars_tail", [-20, 27, 2.2], [-21.3, 18.6, 0.6], 1, 2],
+		["cars_night", [-17, 9.5, 2.0], [-21.5, 17.5, 0.6], 2, 2],
+		["car_front", [-14.6, 13.0, 1.5], [-18.5, 18.6, 0.6], 1, 2],
+		["car_back", [-15.5, 24.4, 1.6], [-18.5, 18.6, 0.6], 1, 2],
+		["car_night", [-20.0, 11.6, 1.4], [-18.5, 18.6, 0.6], 2, 2],
+		["car_side", [-12.6, 17.3, 0.9], [-18.5, 18.6, 0.7], 1, 3],
 		["slow_spot", [1100, 515, 2.5], [1200, 545, 2], 2, 2],
 		["h15_a", [1046, 398, 1.8], [990, 362, 16], 1, 2],
 		["h15_b", [1003, 418, 1.8], [1000, 366, 19], 1, 2],
@@ -109,13 +133,14 @@ func _drive(yard: Yard) -> void:
 	await _wait(2.0)
 	for n: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
 		print("part ", n.name, " ", (car.global_transform.affine_inverse() * n.global_transform).origin.snapped(Vector3.ONE * 0.01))
+	print("start: car north-east %.2f, %.2f, nose %.1f deg from the house wall, wheels on ground %d, walker %.1f m away" % [car.global_position.x, -car.global_position.z, rad_to_deg(absf(Vector3(89.8, 0, -17.8).normalized().angle_to(car.global_basis.z))), car._wheels.filter(func(w: VehicleWheel3D) -> bool: return w.is_in_contact()).size(), yard.walker.global_position.distance_to(car.global_position)])
 	print("rest: pos ", car.global_position, " up ", car.global_basis.y.y, " speed ", car.speed)
 	var w0 := yard.walker.global_position
 	_key(KEY_W, true)
 	await _wait(2.0)
 	_key(KEY_W, false)
 	print("walk 2 s: ", w0.distance_to(yard.walker.global_position), " m, on floor ", yard.walker.is_on_floor())
-	yard.walker.global_position = car.global_position + car.global_basis.x * 1.8 + Vector3.UP * 0.4
+	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
 	yard.toggle_car()
 	print("in car: ", yard.in_car)
 	# Put the car on the street, where it has room.
@@ -214,6 +239,7 @@ func _bridge(yard: Yard) -> void:
 	car.linear_velocity = Vector3(-12, 0, 0)
 	car.driven = false
 	car.set_physics_process(false)
+	car.freeze = false
 	var text := ""
 	var drop := 0.0
 	for f in 120 * 24:
@@ -256,7 +282,7 @@ func _roll(yard: Yard) -> void:
 	yard.add_child(plate)
 	for kmh: int in [20, 40, 60, 80, 100, 120]:
 		for how: String in ["straight", "hold", "tap", "snake", "handbrake", "curb"]:
-			var car := Car.new()
+			var car := Car.make(kind)
 			yard.add_child(car)
 			car.global_position = Vector3(0, 500.1, 0)
 			car.driven = true
@@ -311,7 +337,7 @@ func _wild(yard: Yard) -> void:
 		if a.begins_with("--seed="):
 			seed(int(a.substr(7)))
 	var car := yard.car
-	yard.walker.global_position = car.global_position + car.global_basis.x * 1.8 + Vector3.UP * 0.4
+	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
 	yard.toggle_car()
 	car.global_transform = Yard.street_start()
 	var over := 0
@@ -346,11 +372,72 @@ func _wild(yard: Yard) -> void:
 			stuck = 0.0
 	print("wild 90 s: rolled over %d, worst lean %.1f deg, fastest %.0f km/h" % [over, worst, fastest * 3.6])
 
+## Gets into each car from the place next to its door, drives off, stops and gets out.
+func _cars(yard: Yard) -> void:
+	await _wait(2.0)
+	for c in yard.cars:
+		print("cars %s: stands %.2f m from its place, fixed %s, up %.3f, tyre bottoms over ground %s" % [c.kind, Vector2(c.global_position.x, -c.global_position.z).distance_to({"lada": Vector2(-18.49, 18.62), "fusion": Vector2(-21.08, 18.07), "creta": Vector2(-23.67, 17.51)}[c.kind]), c.freeze, c.global_basis.y.y, c._wheels.map(func(w: VehicleWheel3D) -> String: return "%.3f" % (w.get_child(0).global_position.y - w.wheel_radius - Yard.ground_y(w.global_position.x, w.global_position.z)))])
+	for c in yard.cars:
+		var rest: Array = yard.cars.filter(func(o: Car) -> bool: return o != c).map(func(o: Car) -> Vector3: return o.global_position)
+		yard.walker.global_position = c.global_position + c.global_basis.x * 1.32 + Vector3.UP * 0.3
+		await _wait(0.5)
+		yard.toggle_car()
+		var right := yard.in_car and yard.car == c
+		# Out and in again between the parked cars.
+		await _wait(0.5)
+		yard.toggle_car()
+		var out := yard.walker.global_position
+		await _wait(1.0)
+		var jump := out.distance_to(yard.walker.global_position)
+		var beside := (out - c.global_position) * c.global_basis
+		yard.toggle_car()
+		var p := c.global_position
+		_key(KEY_S, true)
+		await _wait(2.5)
+		_key(KEY_S, false)
+		_key(KEY_SPACE, true)
+		await _wait(2.0)
+		_key(KEY_SPACE, false)
+		var went := p.distance_to(c.global_position)
+		yard.toggle_car()
+		await _wait(2.0)
+		var moved := 0.0
+		for i in rest.size():
+			moved = maxf(moved, rest[i].distance_to(yard.cars.filter(func(o: Car) -> bool: return o != c)[i].global_position))
+		print("cars %s: got in the right one %s, got out at (%.1f, %.1f) and moved %.2f m, drove back %.1f m, got out %s, fixed %s, others moved %.3f m, lights on %d" % [c.kind, right, beside.x, beside.z, jump, went, not yard.in_car, c.freeze, moved, yard.cars.filter(func(o: Car) -> bool: return o.head_lights[0].visible).size()])
+
+## Pictures of one car from all sides on an empty road, and from the camera on the hood.
+func _look(yard: Yard, out: String, only: String) -> void:
+	var car := yard.car
+	car.driven = true
+	car.global_transform = Yard.street_start()
+	yard.world.load_now(car.global_position)
+	await _wait(0.7)
+	car.freeze = true
+	for s: Array in [["front", Vector3(2.3, 1.4, 4.6), 1], ["back", Vector3(-2.3, 1.5, -4.6), 1], ["side", Vector3(4.4, 0.9, 0.2), 1], ["night", Vector3(-2.0, 1.2, 5.0), 2], ["night_back", Vector3(1.6, 1.3, -4.6), 2], ["eye", Vector3.ZERO, 1]]:
+		if only != "" and not only.split(",").has(s[0]):
+			continue
+		yard.set_time(s[2])
+		yard.set_quality(2)
+		car.set_lights(s[2] == 2)
+		if s[0] == "eye":
+			yard.in_car = true
+			yard.cam_mode = 1
+			yard.update_camera(0.1)
+		else:
+			yard.cam.fov = 50.0
+			yard.cam.global_position = car.global_transform * s[1]
+			yard.cam.look_at(car.global_transform * Vector3(0, 0.75, 0))
+		for i in 3:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/look_%s_%s.png" % [out, car.kind, s[0]])
+
 ## Drives through both passages of 22 k1 in both directions, and checks that the wall next to them is solid.
 func _arches(yard: Yard) -> void:
 	yard.set_physics_process(false)
 	var car := yard.car
 	car.set_physics_process(false)
+	car.freeze = false
 	for e: Array in [["east", Vector2(167.3, -246.7), Vector2(176.05, -258.7), 0.0], ["west", Vector2(88.9, -301.1), Vector2(99.75, -311.8), 0.0], ["wall", Vector2(161.0, -251.1), Vector2(169.8, -263.1), 0.0]]:
 		for back: bool in [false, true]:
 			var a: Vector2 = e[2] if back else e[1]
@@ -373,3 +460,53 @@ func _arches(yard: Yard) -> void:
 					text += " %.2f" % (car.global_position.y - Yard.ground_y(car.global_position.x, car.global_position.z))
 			var went := (Vector2(car.global_position.x, -car.global_position.z) - from).dot(dir)
 			print("arch %s%s: went %.1f m of %.1f, height over ground%s, up %.2f" % [e[0], " back" if back else "", went, a.distance_to(b) + 6.0, text, car.global_basis.y.y])
+
+## An empty car must not roll down: at the start, after the player gets out on a slope, and it must drive again.
+func _park(yard: Yard) -> void:
+	var car := yard.car
+	await _wait(2.0)
+	var p := car.global_position
+	await _wait(20.0)
+	print("park start: moved %.3f m in 20 s, fixed %s" % [p.distance_to(car.global_position), car.freeze])
+	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
+	yard.toggle_car()
+	p = car.global_position
+	_key(KEY_W, true)
+	await _wait(2.0)
+	_key(KEY_W, false)
+	print("park: drives off %.1f m, up %.2f" % [p.distance_to(car.global_position), car.global_basis.y.y])
+	# The steepest place on the roads near the house, nose up, nose down and across.
+	var best := Vector2.ZERO
+	var steep := 0.0
+	for x in range(-120, 60, 3):
+		for n in range(-60, 60, 3):
+			var g := Vector2(Yard.ground_y(x + 1.5, -n) - Yard.ground_y(x - 1.5, -n), Yard.ground_y(x, -n - 1.5) - Yard.ground_y(x, -n + 1.5)) / 3.0
+			if g.length() > steep and g.length() < 0.3 and Vector2(x, n).distance_to(Vector2(5, -1)) > 60.0:
+				steep = g.length()
+				best = Vector2(x, n)
+	var up := Vector3(Yard.ground_y(best.x + 1.5, -best.y) - Yard.ground_y(best.x - 1.5, -best.y), 0, Yard.ground_y(best.x, -best.y + 1.5) - Yard.ground_y(best.x, -best.y - 1.5)).normalized()
+	for turn: float in [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]:
+		yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
+		if not yard.in_car:
+			yard.toggle_car()
+		# Lay the car along the slope, or a corner of it starts under the ground and it falls through.
+		var normal := Vector3(-up.x * steep, 1, -up.z * steep).normalized()
+		car.global_transform = Transform3D(Basis.looking_at(-up.rotated(Vector3.UP, deg_to_rad(turn)).slide(normal), normal), Yard.at(best.x, best.y, 0.4))
+		car.linear_velocity = Vector3.ZERO
+		car.angular_velocity = Vector3.ZERO
+		_key(KEY_SPACE, true)
+		await _wait(1.0)
+		yard.toggle_car()
+		_key(KEY_SPACE, false)
+		p = car.global_position
+		var over := p.y - Yard.ground_y(p.x, p.z)
+		await _wait(8.0)
+		print("park slope %.0f%% at %d,%d turned %3.0f, %.2f m over ground: moved %.3f m in 8 s, fixed %s, got out %s" % [steep * 100, best.x, best.y, turn, over, p.distance_to(car.global_position), car.freeze, not yard.in_car])
+	# The walker must still bump into the car, not go through it.
+	yard.walker.global_position = car.global_position + car.global_basis.x * 2.2 + Vector3.UP * 0.6
+	yard.walker.look_at(car.global_position * Vector3(1, 0, 1) + Vector3.UP * yard.walker.global_position.y)
+	p = car.global_position
+	_key(KEY_W, true)
+	await _wait(3.0)
+	_key(KEY_W, false)
+	print("park: walker stops %.2f m from the middle of the car, car moved %.3f m" % [absf((yard.walker.global_position - car.global_position).dot(car.global_basis.x)), p.distance_to(car.global_position)])
