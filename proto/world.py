@@ -80,11 +80,17 @@ for e in load('buildings'):
     if e['tags'].get('building') in ('roof', 'no', 'construction', 'ruins') or e['tags'].get('location') == 'underground': continue
     for p in polys(area_of(e)):
         if p.area > 8: B.append({'id': e['id'], 't': e['tags'], 'p': p, 'corners': [loc(q) for q in e['geometry']][:-1] if e['type'] == 'way' else None})
+for e in fix.get('extra_buildings', []):           # houses that OSM does not have: a line on the map, then [along, to the left of it] in meters
+    a, z = np.array(e['line'], float); u = (z - a) / np.linalg.norm(z - a); c = [tuple(a + u * q[0] + np.array([-u[1], u[0]]) * q[1]) for q in e['shape']]
+    B.append({'id': e['id'], 't': {'building': 'yes'}, 'p': orient(Polygon(c), 1.0), 'corners': c, 'extra': e})
+RAVINE = {r['river']: r for r in fix.get('ravines', [])}
 wood, water, parks, play, pitch, barrier, streams, rails = [], [], [], [], [], [], [], []
+barrier += [(f['kind'], LineString(f['line'])) for f in fix.get('fences', [])]
 for e in load('areas'):
     t = e.get('tags', {})
-    if t.get('barrier') in ('fence', 'wall') and e['type'] == 'way': barrier.append((t['barrier'], LineString([loc(q) for q in e['geometry'] if q])))
-    if t.get('waterway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': streams.append(LineString([loc(q) for q in e['geometry'] if q]).buffer(4 if t['waterway'] == 'river' else 1.2))
+    if t.get('barrier') in ('fence', 'wall') and e['type'] == 'way' and e['id'] not in fix.get('drop_fences', []): barrier.append((t['barrier'], LineString([loc(q) for q in e['geometry'] if q])))
+    if t.get('waterway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': streams.append(LineString([loc(q) for q in e['geometry'] if q]).buffer(RAVINE[e['id']]['stream'] if e['id'] in RAVINE else 4 if t['waterway'] == 'river' else 1.2))
+    if e['id'] in RAVINE: RAVINE[e['id']]['l'] = LineString([loc(q) for q in e['geometry'] if q])
     if t.get('railway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': rails.append(LineString([loc(q) for q in e['geometry'] if q]))
     dst = wood if t.get('natural') in ('wood', 'scrub') or t.get('landuse') == 'forest' else water if t.get('natural') == 'water' else parks if t.get('amenity') == 'parking' and t.get('parking') not in ('underground', 'multi-storey', 'rooftop') else play if t.get('leisure') in ('playground', 'fitness_station') else pitch if t.get('leisure') == 'pitch' else None
     if dst is not None: dst += polys(area_of(e))
@@ -129,8 +135,13 @@ def cells(geom, grow=0.0):
     j, i = np.nonzero(shapely.dwithin(geom, shapely.points(X, Y), max(grow, 0.01))); return j + j0, i + i0
 for b in B:
     c = np.array(b['p'].exterior.coords); b['y'] = float(bil(raw, c[:, 0], c[:, 1]).mean())
+    if 'extra' in b: continue
     if b['p'].area > 60:
         j, i = cells(b['p'], 3.5 if b['p'].area > 400 else 1.5); H[j, i] = b['y']; pin[j, i] = True
+for b in B:                                       # a building in a slope: its roof is level with the yard of another house, or 'above' meters higher
+    if 'extra' not in b: continue
+    b['top'] = float(np.mean([o['y'] for o in B if o['id'] == b['extra']['level_with']])) + 0.15
+    j, i = cells(b['p'].buffer(-2.5)); H[j, i] = b['top'] - 0.4; b['top'] += b['extra'].get('above', 0); pin[j, i] = True
 for p in water:
     c = np.array(p.exterior.coords); lvl = float(np.percentile(bil(raw, c[:, 0], c[:, 1]), 15)) - 0.7
     j, i = cells(p, 1.0); H[j, i] = lvl; pin[j, i] = True
@@ -141,6 +152,21 @@ def relax(h, pin, free, n, keep):
         m *= keep; m += free * (1 - keep); h = np.where(pin, h, m)
     return h
 H = relax(H, pin, free, 260, 0.985)
+def plateau(H, r):
+    """Closes the shallow valley of the height map around a river. The ravine itself is cut later by gorge(), finer than the grid."""
+    l = r['l']; far_ = 75.0; x0, y0, x1, y1 = l.bounds; i0, i1 = [int((v + HALF) // CELL) for v in (x0 - 120, x1 + 120)]; j0, j1 = [int((v + HALF) // CELL) for v in (y0 - 120, y1 + 120)]
+    X, Y = np.meshgrid(ax[i0:i1], ax[j0:j1]); zone = box(x0 - 120, y0 - 120, x1 + 120, y1 + 120); h = H[j0:j1, i0:i1]; hold = pin[j0:j1, i0:i1] | (shapely.distance(l, shapely.points(X, Y)) > far_); P = h.copy()
+    for _ in range(1500): m = P.copy(); m[1:-1, 1:-1] = (P[:-2, 1:-1] + P[2:, 1:-1] + P[1:-1, :-2] + P[1:-1, 2:]) * 0.25; P = np.where(hold, h, m)
+    k = np.arange(0, l.length, 5.0); c = np.array([l.interpolate(v).coords[0] for v in k]); t = np.gradient(c, axis=0); t /= np.linalg.norm(t, axis=1)[:, None]
+    env = np.minimum.accumulate(np.min([bil(raw, c[:, 0] - t[:, 1] * o, c[:, 1] + t[:, 0] * o) for o in range(-25, 26, 5)], 0))
+    H = H.copy(); H[j0:j1, i0:i1] = P; rim = bil(H, c[:, 0], c[:, 1]); bed = np.minimum.accumulate(np.maximum(np.minimum(env - 1, rim - r['depth']), env - 7))
+    g = np.exp(-0.5 * (np.arange(-20, 21) / 8.0) ** 2); r['k'], r['bed'] = k, np.convolve(np.pad(bed, 20, mode='edge'), g / g.sum(), 'valid')
+    r['near'] = unary_union([b['p'] for b in B if b['p'].area > 15 and b['p'].intersects(zone)] + [w['l'].intersection(zone).buffer(w['hw'] + 1.5) for w in W if w['k'] == 'car' and w['l'].intersects(zone)]); r['area'] = l.buffer(18)
+    for q in (l, r['near'], r['area']): shapely.prepare(q)
+    say('ravine %.0f m, depth %.1f .. %.1f m' % (l.length, *np.percentile(rim - r['bed'], [5, 95]))); return H
+for r in RAVINE.values(): H = plateau(H, r)
+for b in B:
+    if 'extra' in b: a, z = np.array(b['extra']['line'], float); b['y'] = float(bil(H, *np.linspace(a, z, 9).T).min())
 say('terrain %.0f .. %.0f m' % (H.min(), H.max()))
 
 # --- Bridges: every bridge lifts the roads around it, so that ramps have a drivable slope
@@ -241,7 +267,20 @@ def bump(x, y):
         o = np.maximum(o, np.where(ok, np.maximum(0, sm_ - 0.25 - CURB - bil(H, x, y)) * f * np.clip(s / 2, 0, 1), 0))
     return o
 near_wall = lambda b: any(b[0] < w['box'][2] and b[2] > w['box'][0] and b[1] < w['box'][3] and b[3] > w['box'][1] for w in walls)
-hy = lambda x, y: bil(H, x, y) + bump(x, y)
+def gorge(x, y):
+    """How deep a ravine is here. The banks rise from the stream at 45 degrees up to the level ground, houses and roads stay in place."""
+    x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float)); o = np.zeros(x.shape)
+    for r in RAVINE.values():
+        p = shapely.points(x, y); on = shapely.intersects(r['area'], p)
+        if not np.any(on): continue
+        p, l = np.atleast_1d(p)[np.atleast_1d(on)], r['l']; d = shapely.distance(l, p); s = shapely.line_locate_point(l, p); X, Y = shapely.get_x(p), shapely.get_y(p); top = bil(H, X, Y)
+        slope = 1.08 + 0.13 * np.sin(s / 17 + np.sin(X / 9)) + 0.1 * np.sin(s / 6.1); flat_ = r['stream'] + 0.6
+        cut_ = top - np.interp(s, r['k'], r['bed']) - np.maximum(d - flat_, 0) * slope; cut_ = 0.5 * (cut_ + np.sqrt(cut_ ** 2 + 0.6)) - 0.05     # the edge is a bit round
+        cut_ = np.minimum(cut_, np.maximum(shapely.distance(r['near'], p) - 0.5, 0) * 1.6); cut_ = np.minimum(cut_, np.minimum(s, l.length - s) * 1.2 + 0.5) * np.clip((18 - d) / 3, 0, 1)
+        o[on] = np.clip(cut_, 0, 12.7)
+    return o
+near_gorge = lambda b: any(box(*b).intersects(r['area']) for r in RAVINE.values())
+hy = lambda x, y: bil(H, x, y) + bump(x, y) - gorge(x, y)
 
 # --- Long panel houses: section, front side
 btree = STRtree([b['p'] for b in B]); etree = STRtree(ent)
@@ -315,6 +354,8 @@ for w in cars:
         q = side.interpolate(d); d += step; c = (int(q.x // 20), int(q.y // 20))
         if any(math.dist((q.x, q.y), o) < 19 for i in (-1, 0, 1) for j in (-1, 0, 1) for o in lg[c[0]+i, c[1]+j]): continue
         lg[c].append((q.x, q.y)); n = l.interpolate(l.project(q)); lamps[tid(q.x, q.y)].append((q.x, q.y, math.atan2(n.x - q.x, -(n.y - q.y)), 8.5 if big else 6.0, w['hw']))
+for x, y in fix.get('path_lamps', []):             # lamps by a footpath, turned to it
+    l = min((w['l'] for w in W if w['k'] == 'foot'), key=lambda l: l.distance(Point(x, y))); n = l.interpolate(l.project(Point(x, y))); lamps[tid(x, y)].append((x, y, math.atan2(n.x - x, -(n.y - y)), 6.0, 1))
 for w in cars:
     h, l = w['t']['highway'], w['l']
     if h in ('service', 'residential', 'living_street', 'unclassified') or h.endswith('_link'): continue
@@ -356,6 +397,8 @@ def drape(g, up, ox, oy):
     sizes = [(ox + i * CELL, oy + j * CELL, CELL) for i in range(TILE // CELL) for j in range(TILE // CELL)]
     if near_wall((ox, oy, ox + TILE, oy + TILE)):
         sizes = [(x + i, y + j, 1) for x, y, s in sizes for i in range(4) for j in range(4) if near_wall((x, y, x + 4, y + 4))] + [s for s in sizes if not near_wall((s[0], s[1], s[0] + 4, s[1] + 4))]
+    if near_gorge((ox, oy, ox + TILE, oy + TILE)):
+        fine = [near_gorge((x, y, x + z, y + z)) for x, y, z in sizes]; sizes = [(x + i, y + j, 1) for (x, y, z), f in zip(sizes, fine) if f for i in range(z) for j in range(z)] + [q for q, f in zip(sizes, fine) if not f]
     a = np.array(sizes, float); cs = shapely.box(a[:, 0], a[:, 1], a[:, 0] + a[:, 2], a[:, 1] + a[:, 2])
     full = np.zeros(len(cs), bool); ci, pi = tr.query(cs, predicate='covered_by'); full[ci] = True
     for m in np.nonzero(full)[0]:
@@ -372,7 +415,8 @@ def drape(g, up, ox, oy):
                 ix.extend(put(*q) for q in (s[0], s[2], s[1]))
     if not ix: return None
     va = np.array(vs); y = hy(va[:, 0], va[:, 1]) + up; e = 1.0
-    nx = (bil(H, va[:, 0]-e, va[:, 1]) - bil(H, va[:, 0]+e, va[:, 1])) / (2*e); ny = (bil(H, va[:, 0], va[:, 1]-e) - bil(H, va[:, 0], va[:, 1]+e)) / (2*e)
+    hn = (lambda x, y: bil(H, x, y) - gorge(x, y)) if near_gorge((ox, oy, ox + TILE, oy + TILE)) else lambda x, y: bil(H, x, y)
+    nx = (hn(va[:, 0]-e, va[:, 1]) - hn(va[:, 0]+e, va[:, 1])) / (2*e); ny = (hn(va[:, 0], va[:, 1]-e) - hn(va[:, 0], va[:, 1]+e)) / (2*e)
     nn = np.stack([nx, np.ones_like(nx), -ny], 1); nn /= np.linalg.norm(nn, axis=1)[:, None]
     return np.stack([va[:, 0] - ox, y, -(va[:, 1] - oy)], 1), nn, np.array(ix)
 
@@ -411,6 +455,44 @@ def custom_house(b, ox, oy, by):
         for i in range(n + 1): x, y = a[0] + (z[0] - a[0]) * i / n, a[1] + (z[1] - a[1]) * i / n; low = float(hy(x, y)) - 0.4; blocks.append([round(x - ox, 2), round((by + g['bottom'] + low) / 2, 2), round(oy - y, 2), yaw, 0.55, round(by + g['bottom'] - low, 2), 0.55, 'granite'])
     return {'ground': s['ground'], 'level': s['level'], 'parts': out}, blocks, vol
 
+LOOKS = {'p43': (1.1, 2.8, (150, 190, 168)), 'kope': (1.1, 2.8, (168, 172, 162)), 'green': (4.0, 2.95, (196, 206, 190)), 'brick': (0, 3.3, (74, 42, 36))}     # ground floor, level, color from afar
+def look_house(b, p, s):
+    """A house made by a photo. Bays come from corrections.json, or from the length and the direction of a wall."""
+    c = b['corners'] or list(p.exterior.coords)[:-1]; n = len(c); look = s['look']; at_ = {}
+    if Polygon(c).exterior.is_ccw: ring = list(range(n))
+    else: ring = list(range(n))[::-1]
+    skip, out = set(), []
+    for w in s.get('walls', []):
+        a, z = w[0], w[1]; out.append((a, z, w[2], '')); i = ring.index(a)
+        while ring[i] != z: skip.add(ring[i]); i = (i + 1) % n
+    r = p.minimum_rotated_rectangle; q = list(r.exterior.coords); e = max(((np.array(q[i + 1]) - q[i]) for i in range(4)), key=np.linalg.norm); e = e / np.linalg.norm(e)
+    def fill(pat, L):
+        o, x, i = [], 0.0, 0
+        while x + pat[i % len(pat)][1] * 0.6 < L: o.append(pat[i % len(pat)]); x += pat[i % len(pat)][1]; i += 1
+        return o or [['x', L]]
+    for i, a in enumerate(ring):
+        if a in skip: continue
+        z = ring[(i + 1) % n]; v = np.array(c[z]) - c[a]; L = float(np.linalg.norm(v)); side = abs(float(v @ e)) / L > 0.7; k = min(a, z) if abs(a - z) == 1 else n - 1; col = ''
+        if look == 'p43': bays = [['x', L]]; col = 'end'
+        elif look == 'kope':
+            half = [['x', 4.4], ['w2', 2.9], ['sl', 1.3], ['bk', 3.6], ['w3', 3.4], ['bk', 3.6]]; bays = [['x', 4.2], ['ds', 5.4], ['x', 3.8]] if not side and L > 9 else [['x', L]] if L < 4 else [['w2', 2.8], ['sl', 1.2]] if L < 7 else fill(half, L / 2) + fill(half, L / 2)[::-1] if L > 20 else fill([['bk', 3.6], ['w2', 3.1], ['w3', 3.4], ['bk', 3.6]], L)
+        elif look == 'green':
+            g = k in s['green']; col = 'green' if g else 'white'
+            if L < 3: bays = [['x', L]]; col = 'white' if side else 'sage'
+            elif not side and L > 9: bays = [['x', L * .3], ['w1', L * .2], ['w1', L * .2], ['x', L * .3]]
+            elif g: bays = fill([['wa', 4.5]], L) if L > 9 else fill([['wa', 3.4], ['dg', 2.6]], L)
+            elif s.get('glass'): bays = fill([['dg', 2.9], ['w1', 2.5]], L)
+            elif L > 12: bays = [['wa', 2.8], ['dg', 3.6], ['wa', 2.8], ['op', 5.0]]
+            else: bays = [['wa', 3], ['dg', 3.8], ['wa', 3]] if L > 8 else [['op', 3.4], ['wa', 3]] if L > 6 else [['op', L]]
+        else: bays = [['x', L]] if L < 25 or not side else [['x', 3.0]] + [['bw', 3.0]] * round((L - 6) / 3) + [['x', 3.0]]
+        out.append((a, z, bays, col))
+    doors = []
+    for q in ent:
+        if p.exterior.distance(q) > 1.2: continue
+        a, z, *_ = min((w for w in out if math.dist(c[w[0]], c[w[1]]) > 2.5), key=lambda w: LineString([c[w[0]], c[w[1]]]).distance(q)); A = np.array(c[a]); v = np.array(c[z]) - A; L = float(np.linalg.norm(v)); v /= L
+        doors.append((A + v * min(max(float((np.array([q.x, q.y]) - A) @ v), 1.6), L - 1.6), np.array([v[1], -v[0]])))
+    return [(c[a], c[z], bays, col) for a, z, bays, col in out], doors
+
 def style_of(b):
     t, p, lv, kind = b['t'], b['p'], b['lv'], b['t'].get('building')
     if lv >= 6: return 'tower', min(lv, 45)
@@ -443,6 +525,7 @@ def make_tile(key, snap=False):
         if w['k'] == 'car': (drive if w['t']['highway'] == 'service' else street).append(l.buffer(h))
         elif w['k'] == 'foot': foot.append(l.buffer(h))
         else: dirt.append(l.buffer(h))
+    dirt += [LineString(p['line']).buffer(p['width'] / 2, cap_style='flat') for p in fix.get('worn', [])]
     dirt += [rails[q].intersection(tile.buffer(60)).buffer(1.7) for q in railt.query(big)]
     pk_near = [parks[q] for q in ptree.query(big)]; ours = [g for g in OWN if g.intersects(big)]; own_near = [g for g in own if g.intersects(big)]
     STREET = unary_union(street).buffer(5).buffer(-5); road = unary_union(street + drive).buffer(3.5).buffer(-3.5)
@@ -458,7 +541,7 @@ def make_tile(key, snap=False):
     FOOT = unary_union(foot).difference(road).difference(allb.buffer(0.3)).difference(wat).intersection(big).buffer(-0.15).buffer(0.15)
     pl = unary_union([play[q] for q in playt.query(big)]).difference(unary_union([road, allb.buffer(.5), wat])).intersection(big)
     pi = unary_union([pitch[q] for q in pitcht.query(big)]).difference(unary_union([road, allb, wat, pl])).intersection(big)
-    FOOT = FOOT.difference(pl); DIRT = unary_union(dirt).difference(unary_union([road, FOOT, pl, pi, allb, wat])).intersection(big)
+    FOOT = FOOT.difference(pl); DIRT = unary_union(dirt + [r['l'].buffer(r['stream'] + 2.6).intersection(big) for r in RAVINE.values() if r['l'].intersects(big)]).difference(unary_union([road, FOOT, pl, pi, allb, wat])).intersection(big)
     cut = [LineString([w['a'], w['b'], w['b'] + w['in'] * w['return']]).buffer(0.2, cap_style='flat', join_style='mitre') for w in walls]
     if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb)]
     hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + cut); inner = allb.buffer(-0.4)
@@ -489,6 +572,8 @@ def make_tile(key, snap=False):
     if cov.any(): pk.add('asphalt', cov.astype(np.uint8), 'u1')
     if near_wall((ox, oy, ox + TILE, oy + TILE)):
         a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); pk.add('extra', np.clip(bump(X, Y) * 50, 0, 255), 'u1')
+    if near_gorge((ox, oy, ox + TILE, oy + TILE)):
+        a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); pk.add('cut', np.round(gorge(X, Y) * 20), 'u1')
     img = Image.new('L', (SUB, SUB), 0); dr = ImageDraw.Draw(img)
     paint(dr, unary_union([road, FOOT, pl, pi, DIRT, wat] + cut).buffer(0.2), 1, 0, 2, 0)
     for b in bs: paint(dr, b['p'].buffer(0.6), 1, 1, 2, 0)
@@ -504,6 +589,13 @@ def make_tile(key, snap=False):
         if str(b['id']) in fix.get('houses', {}):
             own_house, bl, vol = custom_house(b, ox, oy, by); info['blocks'] += bl; ys = [float(hy(*c)) for c in q.exterior.coords]
             info['buildings'].append({'id': b['id'], 'style': 'custom', 'levels': b['lv'], 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': [], **own_house}); far += [(g, y0, y1, col, b['id']) for g, y0, y1, col in vol]; continue
+        s = b.get('extra') or fix.get('looks', {}).get(str(b['id']))
+        if s:
+            ground, level, col = LOOKS[s['look']]; lv = s.get('levels', b['lv']) if s['look'] != 'brick' else 1; ys = [float(hy(*c)) for c in q.exterior.coords]; pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]; hw_, ds = look_house(b, b['p'], s)
+            roof = [[round(z, 2) for z in (x - ox, y - oy)] for t in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(t, 1.0).exterior.coords)[:3]]; top = b.get('top', by + ground + lv * level)
+            info['buildings'].append({'id': b['id'], 'style': 'look', 'look': s['look'], 'levels': lv, 'ground': ground, 'level': level if 'top' not in b else round(top - by, 2), 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof,
+                'walls': [{'a': pt(A), 'b': pt(Z), 'bays': bays, 'color': k} for A, Z, bays, k in hw_], 'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] for v, n in ds], **({'flat_top': round(top, 2)} if 'top' in b else {})})
+            far.append((q, by - 3, top + 0.8, col, b['id'])); continue
         if 'walls' in b:
             s = fix['series'][str(b['id'])]; ys = [float(hy(*c)) for c in q.exterior.coords]; pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]
             roof = [[round(z, 2) for z in (x - ox, y - oy)] for t in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(t, 1.0).exterior.coords)[:3]]
@@ -539,7 +631,7 @@ def make_tile(key, snap=False):
         y = w['y']
         info['decks'].append({'hw': round(w['hw'] + 0.4, 2), 'pts': [[round(a - ox, 2), round(float(h) + 0.03, 2), round(oy - b, 2), round(p, 3), round(q, 3)] for (a, b), h, (p, q) in zip(c, y, dv)]})
     # parked cars
-    cars_, taken = [], []; keep = unary_union([w['l'].intersection(big).buffer(2.4 if w['t']['highway'] == 'service' else 4.4) for w in ws if w['k'] == 'car' and not w['bridge']])
+    cars_, car_y, taken = [], [], []; keep = unary_union([w['l'].intersection(big).buffer(2.4 if w['t']['highway'] == 'service' else 4.4) for w in ws if w['k'] == 'car' and not w['bridge']])
     for g in pk_near + own_near:
         c = g.centroid
         if not mine(c.x, c.y) or g.area > 9000: continue
@@ -556,8 +648,12 @@ def make_tile(key, snap=False):
                 f = affinity.translate(affinity.rotate(box(-0.95, -2.25, 0.95, 2.25), ang, origin=(0, 0), use_radians=True), x, y)
                 if not zone.contains(f) or f.distance(allb) < 1 or any(f.distance(o) < 0.45 for o in taken[-60:]): continue
                 taken.append(f)
-                if rnd.random() < 0.72 and not any(math.dist((x, y), q) < 1.3 for q in fix.get('free_spots', [])): cars_.append((x - ox, oy - y, ang + (math.pi if rnd.random() < .5 else 0)))
-    if cars_: pk.add('cars', cars_, '<f4')
+                if rnd.random() < 0.72 and not any(math.dist((x, y), q) < 1.3 for q in fix.get('free_spots', [])):
+                    turn = ang + (math.pi if rnd.random() < .5 else 0); cars_.append((x - ox, oy - y, turn)); si, co = math.sin(turn), math.cos(turn)
+                    # The ground in front, behind, right and left. A car park can go over the edge of its tile, so the game can not look it up there.
+                    at_ = [(x + si * 1.35, y - co * 1.35), (x - si * 1.35, y + co * 1.35), (x + co * 0.8, y + si * 0.8), (x - co * 0.8, y - si * 0.8)]
+                    car_y.append([float(hy(*q)) + (0 if g.covers(Point(q)) or road.covers(Point(q)) else CURB) for q in at_])
+    if cars_: pk.add('cars', cars_, '<f4'); pk.add('car_y', car_y, '<f4')
     # trees: rows from the corrections, woods, single ones in the yards
     wd = unary_union([wood[q] for q in woodt.query(tile)]).intersection(tile) if len(woodt.query(tile)) else Polygon()
     ban = unary_union([road.buffer(1.5), FOOT.buffer(0.9), pl.buffer(1), pi.buffer(1.5), DIRT.buffer(0.7), allb.buffer(4.5), fl, wat.buffer(1.5)] + [w['l'].buffer(w['hw'] + 2) for w in deck] + [c.buffer(1) for c in cut]); shapely.prepare(ban); shapely.prepare(wd)
@@ -571,6 +667,11 @@ def make_tile(key, snap=False):
         while d < l.length:
             q = l.interpolate(d); d += 4.6; x, y = q.x + rnd.uniform(-.7, .7), q.y + rnd.uniform(-.7, .7)
             if mine(x, y) and not ban.contains(Point(x, y)): plant(x, y, 3.5)
+    for row in fix.get('tree_rows', []):
+        l = LineString(row['line']); d = 0
+        while d <= l.length:
+            q = l.interpolate(d); d += row['step']; x, y = q.x + rnd.uniform(-.2, .2), q.y + rnd.uniform(-.2, .2)
+            if mine(x, y) and not ban.contains(Point(x, y)): plant(x, y, 3.0)
     X = np.array([(rnd.uniform(ox + 1, ox + TILE - 1), rnd.uniform(oy + 1, oy + TILE - 1), rnd.random()) for _ in range(1500)]); P = shapely.points(X[:, 0], X[:, 1]); inw = shapely.contains(wd, P); ok = ~shapely.contains(ban, P)
     for (x, y, r), i, o in zip(X, inw, ok):
         if o and r < (0.95 if i else 0.13): plant(x, y, 6.6 if i else 7.5)

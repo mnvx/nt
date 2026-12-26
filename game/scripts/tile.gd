@@ -14,6 +14,7 @@ var key := Vector2i.ZERO
 var grid: PackedFloat32Array           # ground every 4 m, without curbs
 var asphalt: PackedByteArray           # share of asphalt every 0.5 m
 var extra: PackedByteArray             # ground behind retaining walls, 2 cm per step
+var cut: PackedByteArray               # how deep a ravine is, 5 cm per step
 var mask: PackedByteArray              # 0 is free grass
 var lamps: Array[Light3D] = []
 var parts: Array[Node] = []            # waiting for the scene
@@ -63,6 +64,8 @@ func height(x: float, z: float) -> float:
 		y -= World.CURB * asphalt[i] / 255.0
 	if not extra.is_empty():
 		y += extra[i] * 0.02
+	if not cut.is_empty():
+		y -= cut[i] * 0.05
 	return y
 
 # --- Making --------------------------------------------------------------
@@ -82,6 +85,7 @@ func prepare(k: Vector2i, mats: Dictionary, shared: Dictionary) -> bool:
 	grid = _floats("grid")
 	asphalt = _bytes("asphalt")
 	extra = _bytes("extra")
+	cut = _bytes("cut")
 	mask = _bytes("mask")
 	_ground()
 	_buildings()
@@ -138,6 +142,7 @@ func _ground() -> void:
 	var i := 0
 	var flat := asphalt.is_empty()
 	var plain := extra.is_empty()
+	var whole := cut.is_empty()
 	for z in SUB:
 		var b := minf(z / 8.0, 49.999)
 		var row := int(b) * 51
@@ -156,6 +161,8 @@ func _ground() -> void:
 				y -= World.CURB * asphalt[i] / 255.0
 			if not plain:
 				y += extra[i] * 0.02
+			if not whole:
+				y -= cut[i] * 0.05
 			h[i] = y * 2.0
 			i += 1
 	# 16 small bodies instead of one: the physics engine builds each one in the main thread.
@@ -219,13 +226,29 @@ func _buildings() -> void:
 		for q: Array in d.get("passages", []):
 			var mid := (Vector2(q[0][0], q[0][1]) + Vector2(q[2][0], q[2][1])) / 2
 			_lamp_light(Vector3(mid.x, d["y"] + d["arch"][1] - 0.15, -mid.y), 9.0, 2.0)
+		if d["style"] == "look":
+			for q: Array in d["doors"]:
+				var out := Vector3(q[2], 0, -q[3])
+				_solid(body, Vector3(q[0], d["y"] + 0.05, -q[1]) + out * 1.1, Vector3(3.0, 0.5, 2.2), atan2(out.x, out.z))
+		if d.has("flat_top"):
+			# People can stand on this roof: a flat surface, and walls that end there.
+			var roof := PackedVector3Array()
+			for q: Array in d["roof"]:
+				roof.append(Vector3(q[0], d["flat_top"], -q[1]))
+			var top := ConcavePolygonShape3D.new()
+			top.backface_collision = true
+			top.set_faces(roof)
+			var cs := CollisionShape3D.new()
+			cs.shape = top
+			body.add_child(cs)
 		for ring: Array in d["rings"] if not d.has("solid") else []:
 			for i in ring.size():
 				var c: Array = ring[(i + 1) % ring.size()]
 				var a := Vector3(ring[i][0], d["y"], -ring[i][1])
 				var u := Vector3(c[0], d["y"], -c[1]) - a
 				# Thin walls just inside the outline.
-				_solid(body, a + u / 2 + u.normalized().cross(Vector3.DOWN) * 0.3, Vector3(u.length(), 120, 0.6), atan2(-u.z, u.x))
+				var up: float = d["flat_top"] - d["y"] - 60.0 if d.has("flat_top") else 0.0
+				_solid(body, a + u / 2 + u.normalized().cross(Vector3.DOWN) * 0.3 + Vector3.UP * up, Vector3(u.length(), 120, 0.6), atan2(-u.z, u.x))
 	for f: Dictionary in info["fences"]:
 		_fence(f, body)
 	if not info["blocks"].is_empty():
@@ -238,11 +261,13 @@ func _buildings() -> void:
 		_mesh(b.build(_mats))
 	parts.append(body)
 
-## Concrete slabs around the garages, metal bars around the schools.
+## Concrete slabs around the garages, metal bars around the schools: "tall" by a sports field, "low" and dark.
 func _fence(f: Dictionary, body: StaticBody3D) -> void:
 	var b := MeshBuilder.new()
 	var line: Array = f["line"]
 	var concrete: bool = f["kind"] == "wall"
+	var tall: bool = f["kind"] == "tall"
+	var high := 4.0 if tall else 1.6
 	for i in line.size() - 1:
 		var a := Vector2(line[i][0], line[i][1])
 		var c := Vector2(line[i + 1][0], line[i + 1][1])
@@ -258,12 +283,15 @@ func _fence(f: Dictionary, body: StaticBody3D) -> void:
 				b.box("panel", o + Vector3.UP * 1.0, Vector3(w - 0.04, 2.5, 0.12), Color(tone, tone, tone), turn)
 				b.box("plinth", o + turn * Vector3(-w / 2, 1.0, 0), Vector3(0.2, 2.7, 0.22), Color.WHITE, turn)
 			else:
-				b.box("bars", o + turn * Vector3(-w / 2, 0.8, 0), Vector3(0.07, 2.2, 0.07), Color.WHITE, turn)
-				for y: float in [0.3, 1.6]:
-					b.box("bars", o + Vector3.UP * y, Vector3(w, 0.04, 0.03), Color.WHITE, turn)
+				var paint: String = {"tall": "post", "low": "metal"}.get(f["kind"], "bars")
+				var tone: Color = {"low": Color(0.4, 0.4, 0.4)}.get(f["kind"], Color.WHITE)
+				var pole := 0.1 if tall else 0.07
+				b.box(paint, o + turn * Vector3(-w / 2, high / 2, 0), Vector3(pole, high + 0.6, pole), tone, turn)
+				for y: float in ([0.3, 2.05, 3.95] if tall else [0.3, 1.6]):
+					b.box(paint, o + Vector3.UP * y, Vector3(w, 0.04, 0.03), tone, turn)
 				for j in 14:
-					b.post("bars", o + turn * Vector3(-w / 2 + w * (j + 0.5) / 14, 0.15, 0), 1.6, 0.02, turn)
-			_solid(body, o + Vector3.UP, Vector3(w, 2.6, 0.2), yaw)
+					b.post(paint, o + turn * Vector3(-w / 2 + w * (j + 0.5) / 14, 0.15, 0), high, 0.02, turn, tone)
+			_solid(body, o + Vector3.UP * (high / 2 + 0.2), Vector3(w, high + 1.0, 0.2), yaw)
 	_mesh(b.build(_mats), Transform3D.IDENTITY, concrete).visibility_range_end = 400.0 if concrete else 130.0
 
 func _lamp_light(at: Vector3, reach: float, energy: float) -> void:
@@ -391,6 +419,7 @@ func _scatter(mesh: Mesh, list: Array, reach := 0.0, shadow := true, from := 0.0
 
 func _cars() -> void:
 	var s := _floats("cars")
+	var ground := _floats("car_y")
 	if s.is_empty():
 		return
 	var body := StaticBody3D.new()
@@ -404,7 +433,7 @@ func _cars() -> void:
 		var v: Array[Vector3] = []
 		for w: Vector3 in [Vector3(0, 0, 1.35), Vector3(0, 0, -1.35), Vector3(0.8, 0, 0), Vector3(-0.8, 0, 0)]:
 			var q := o + turn * w
-			v.append(Vector3(q.x, height(q.x, SIZE + q.z), q.z))
+			v.append(Vector3(q.x, ground[i / 3 * 4 + v.size()], q.z))
 		var ahead := (v[0] - v[1]).normalized()
 		var up := ahead.cross(v[2] - v[3]).normalized()
 		o.y = (v[0].y + v[1].y) / 2

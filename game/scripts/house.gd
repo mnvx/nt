@@ -274,6 +274,9 @@ func _outline(d: Dictionary) -> void:
 	if d["style"] == "custom":
 		_custom(d)
 		return
+	if d["style"] == "look":
+		_look(d)
+		return
 	if d["style"] == "series":
 		_series(d)
 		return
@@ -687,3 +690,286 @@ func _painted_entrance(p: Vector3, n: Vector3, index: int) -> void:
 	for x: float in [5.98, 7.72]:
 		put.call("granite", x, 0.45, 1.6, Vector3(0.03, 0.06, 2.6), green)
 	put.call("granite", 6.85, 0.45, 2.92, Vector3(1.8, 0.06, 0.03), green)
+
+# --- Houses made by photos: towers P-43, KOPE, the green houses of 2021, a brick garage ---
+
+const MINT := Color(0.66, 0.79, 0.69)
+const LILAC := Color(0.72, 0.77, 0.86)
+const ASH := Color(0.66, 0.68, 0.63)
+const UMBER := Color(0.25, 0.22, 0.23)
+const SAGE := Color(0.6, 0.68, 0.62)
+const PAINT_WHITE := Color(0.9, 0.91, 0.91)
+const LEAF := [Color(0.62, 0.79, 0.44), Color(0.7, 0.84, 0.53), Color(0.56, 0.71, 0.4), Color(0.6, 0.66, 0.42), Color(0.66, 0.82, 0.5)]
+const CLAY := Color(0.33, 0.19, 0.155)
+
+func _look(d: Dictionary) -> void:
+	var look: String = d["look"]
+	var levels := int(d["levels"])
+	var ground: float = d["ground"]
+	var y0: float = d["y"]
+	var low: float = d["low"] - 1.0
+	_h = d["level"]
+	_wall = {"p43": "tiled", "kope": "ribbed", "green": "granite", "brick": "clinker"}[look]
+	_seam = "granite"
+	if look == "green":
+		_frame = "dark"
+	var top := y0 + ground + levels * _h
+	var crown := {"p43": 0.9, "kope": 1.0, "green": 1.5, "brick": 0.0}[look] as float
+	for w: Dictionary in d["walls"]:
+		var a := Vector3(w["a"][0], 0, -w["a"][1])
+		var u := Vector3(w["b"][0], 0, -w["b"][1]) - a
+		var length := u.length()
+		if length < 0.05:
+			continue
+		u /= length
+		var n := u.cross(Vector3.UP)
+		var col: Color = {"p43": MINT, "kope": ASH, "green": PAINT_WHITE, "brick": CLAY}[look]
+		match w["color"]:
+			"end": col = LILAC
+			"sage": col = SAGE
+			"green": col = LEAF[0]
+		var sum := 0.0
+		for bay: Array in w["bays"]:
+			sum += bay[1]
+		if look == "brick":
+			_brick_wall(a, n, length, w["bays"], sum, y0, top, low)
+			continue
+		var base := y0 + ground
+		if look == "green":
+			_street_floor(a + Vector3.UP * y0, n, length, ground, low - y0)
+		else:
+			_face("plinth", a + Vector3.UP * low, n, 0, 0, length, base - low, 0.04)
+		for level in levels:
+			var x := 0.0
+			var p := a + Vector3.UP * (base + level * _h)
+			for bay: Array in w["bays"]:
+				var bw: float = bay[1] * length / sum
+				_look_bay(look, w["color"], bay[0], p + u * x, n, bw, level, levels, col)
+				x += bw
+			if look != "green":
+				_face(_seam, p, n, 0, 0, length, 0.09, 0.02, col.lerp(Color(0.86, 0.87, 0.85), 0.6 if look == "p43" else 0.25))
+		if look == "p43":
+			# White strips on the corners of the house.
+			for x: float in [0.0, length - 0.22]:
+				_face("granite", a, n, x, base, x + 0.22, top, 0.03, Color(0.84, 0.86, 0.9))
+		var t := a + Vector3.UP * top
+		_face(_wall, t, n, 0, 0, length, crown, 0.05, col)
+		_face(_wall, t + u * length - n * 0.25, -n, 0, 0, length, crown, 0.0, col * 0.8)
+		t += Vector3.UP * crown
+		_b.quad("dark" if look != "green" else "granite", t + n * 0.07, t + u * length + n * 0.07, t + u * length - n * 0.25, t - n * 0.25, Color(0.5, 0.5, 0.5))
+	var roof: Array = d["roof"]
+	var middle := Vector3.ZERO
+	for i in range(0, roof.size(), 3):
+		var q: Array[Vector3] = []
+		for k in 3:
+			q.append(Vector3(roof[i + k][0], top + (0.02 if look == "brick" else 0.1), -roof[i + k][1]))
+			middle += q[k] / roof.size()
+		_b.tri("roof", q[0], q[1], q[2])
+	if look == "brick":
+		return
+	var first: Dictionary = d["walls"][0]
+	var turn := Basis(Vector3.UP, atan2(first["b"][1] - first["a"][1], first["b"][0] - first["a"][0]))
+	var lift := Vector3(middle.x, top + 1.6, middle.z)
+	_b.box("granite", lift, Vector3(6.0, 3.0, 6.0), Color(0.75, 0.76, 0.74), turn)
+	_b.box("roof", lift + Vector3.UP * 1.55, Vector3(6.4, 0.15, 6.4), Color.WHITE, turn)
+	_b.box("metal", lift + Vector3(1.0, 3.5, 1.0), Vector3(0.05, 4.0, 0.05))
+	for q: Array in d["doors"]:
+		_look_door(look, Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
+
+func _look_bay(look: String, paint: String, kind: String, p: Vector3, n: Vector3, w: float, level: int, levels: int, col: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	var k := _rng.randf_range(0.95, 1.0)
+	var c := Color(col.r * k, col.g * k, col.b * k)
+	match kind:
+		"w1":
+			_window(p, n, w, 1.15, 1.6, c)
+		"w2":
+			_window(p, n, w, 1.4, 1.5, c)
+		"w3":
+			_window(p, n, w, 2.05, 1.5, c)
+		"wa":
+			# One to three windows, each with a basket for an air conditioner.
+			var count := maxi(1, roundi(w / 4.4)) if paint != "green" or w < 4.0 else maxi(1, roundi(w / 4.5))
+			var part := w / count
+			for i in count:
+				var o := p + u * part * i
+				_window(o, n, part, 1.35, 1.65, c)
+				var basket: Color = LEAF[3] if paint == "green" else Color(0.72, 0.73, 0.73)
+				_slab("granite", o + u * (part / 2 + 1.15) + Vector3.UP * 0.62 + n * 0.2, n, Vector3(0.85, 0.5, 0.4), basket)
+		"sm":
+			# Two small windows of the bathrooms, one above the other.
+			_window(p, n, w, 1.2, 0.5, c, 0.45)
+			_glazing(p, n, w / 2 - 0.6, 1.5, w / 2 + 0.6, 2.0, 0.03, 1)
+		"st":
+			if level > 0:
+				_window(p, n, w, 0.75, 1.5, c, 0.7)
+			else:
+				_face(_wall, p, n, 0, 0, w, _h, 0, c)
+		"sl":
+			_face(_wall, p, n, 0, 0, w, _h, 0, c)
+			_face("granite", p, n, w * 0.2, 0, w * 0.8, _h, 0.02, UMBER)
+			_glazing(p, n, w * 0.28, 0.5, w * 0.72, 2.3, 0.03, 1)
+		"l2":
+			_twin_loggia(p, n, w)
+		"ds":
+			# A dark strip between two blank panels: two windows in a light grid.
+			var deep := -n * 0.35
+			var up := Vector3.UP * _h
+			_b.quad("granite", p, p + deep, p + deep + up, p + up, UMBER)
+			_b.quad("granite", p + u * w + deep, p + u * w, p + u * w + up, p + u * w + deep + up, UMBER)
+			var was := _wall
+			_wall = "granite"
+			_window(p + deep, n, w * 0.46, 1.25, 1.5, UMBER)
+			_window(p + deep + u * w * 0.46, n, w * 0.54, 1.75, 1.5, UMBER)
+			_wall = was
+			for x: float in [0.0, w * 0.46 - 0.09, w - 0.18]:
+				_slab("granite", p + deep + u * (x + 0.09) + up / 2, n, Vector3(0.18, _h, 0.12), ASH)
+			_slab("granite", p + deep + u * w / 2 + Vector3.UP * 0.09, n, Vector3(w, 0.18, 0.13), ASH)
+		"bk":
+			_round_balcony(p, n, w, c)
+		"dg":
+			# A loggia behind dark glass from floor to ceiling.
+			_face("granite", p, n, 0, 0, w, 0.22, 0.02, col)
+			_glazing(p, n, 0.1, 0.22, w - 0.1, 1.15, -0.04, maxi(2, roundi(w / 1.1)))
+			_glazing(p, n, 0.1, 1.15, w - 0.1, _h, -0.04, maxi(2, roundi(w / 1.1)))
+			for x: float in [0.0, w - 0.1]:
+				_face("granite", p, n, x, 0, x + 0.1, _h, 0.02, col)
+		"op":
+			_open_loggia(p, n, w, col)
+		_:
+			_face(_wall, p, n, 0, 0, w, _h, 0, c)
+			if look == "kope" and w > 3.0:
+				# A lighter smooth band down the panel.
+				_face("granite", p, n, w * 0.42, 0, w * 0.58, _h, 0.015, Color(0.74, 0.76, 0.72))
+	if paint == "green" and kind in ["wa", "x", "w1"]:
+		# Long plates of different greens around the windows.
+		var y := 0.0
+		for band: float in [0.42, 0.42, 1.65, 0.46]:
+			if band < 1.0:
+				var x := 0.0
+				while x < w - 0.05:
+					var plate := minf(_rng.randf_range(1.2, 3.0), w - x)
+					_face("granite", p, n, x, y, x + plate, y + band - 0.02, 0.006, LEAF[_rng.randi() % LEAF.size()])
+					x += plate
+			y += band
+
+## Two loggias side by side behind one white parapet of ribbed metal, a wall between them.
+func _twin_loggia(p: Vector3, n: Vector3, w: float) -> void:
+	var u := Vector3.UP.cross(n)
+	var up := Vector3.UP * _h
+	var back := -n * 1.2
+	var white := Color(0.86, 0.88, 0.92)
+	var shade := Color(0.7, 0.72, 0.74)
+	_b.quad("granite", p, p + back, p + back + up, p + up, shade)
+	_b.quad("granite", p + u * w + back, p + u * w, p + u * w + up, p + u * w + back + up, shade)
+	_b.quad("granite", p, p + u * w, p + u * w + back, p + back, shade)
+	_b.quad("granite", p + back + up, p + u * w + back + up, p + u * w + up, p + up, shade)
+	_face("tiled", p, n, 0, 0, w, _h, -1.2, shade)
+	for x: float in [0.0, w - 0.25]:
+		_face("granite", p, n, x, 0, x + 0.25, _h, 0.04, white)
+	_slab("granite", p + u * w / 2 + up / 2 + back / 2, n, Vector3(0.12, _h, 1.2), white)
+	_slab("ribbed", p + u * w / 2 + Vector3.UP * 0.56 + n * 0.03, n, Vector3(w - 0.4, 1.12, 0.1), white)
+	_face("granite", p, n, 0.25, _h - 0.2, w - 0.25, _h, 0.0, white)
+	for i in 2:
+		var a := 0.27 + i * (w / 2 - 0.2)
+		var b := a + w / 2 - 0.34
+		var kind := _rng.randf()
+		if kind < 0.8:
+			var was := _frame
+			_frame = "frame" if kind < 0.52 else "wood"
+			_glazing(p, n, a, 1.12, b, _h - 0.2, -0.03, 4)
+			_frame = was
+		else:
+			_glazing(p, n, a + 0.3, 0.8, a + 1.5, 2.2, -1.17, 2)
+
+## A balcony with cut corners in front of a door and a window.
+func _round_balcony(p: Vector3, n: Vector3, w: float, c: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	_face(_wall, p, n, 0, 0, w, _h, 0, c)
+	_glazing(p, n, w * 0.24, 0.15, w * 0.76, 2.25, 0.03, 3)
+	var out := 1.25
+	var white := Color(0.82, 0.83, 0.79)
+	var line: Array[Vector3] = [p + u * 0.1, p + u * 0.55 + n * out, p + u * (w - 0.55) + n * out, p + u * (w - 0.1)]
+	var closed := _rng.randf() < 0.35
+	for i in 3:
+		var e := line[i + 1] - line[i]
+		var m := e.normalized().cross(Vector3.UP)
+		_face("granite", line[i], m, 0, -0.12, e.length(), 1.05, 0, white)
+		_face("granite", line[i + 1], -m, 0, 0, e.length(), 1.05, 0.02, white * 0.8)
+		if closed:
+			_glazing(line[i], m, 0, 1.05, e.length(), _h - 0.12, -0.02, maxi(1, roundi(e.length() / 0.9)))
+	for y: float in [0.0, -0.12]:
+		if y == 0.0:
+			_b.quad("granite", line[0], line[1], line[2], line[3], white * 0.8)
+		else:
+			var o := Vector3.UP * y
+			_b.quad("granite", line[3] + o, line[2] + o, line[1] + o, line[0] + o, white * 0.7)
+
+## A deep open gallery with a grey metal rail.
+func _open_loggia(p: Vector3, n: Vector3, w: float, col: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	var up := Vector3.UP * _h
+	var back := -n * 1.5
+	var shade := Color(0.42, 0.43, 0.43)
+	_b.quad("granite", p, p + back, p + back + up, p + up, shade)
+	_b.quad("granite", p + u * w + back, p + u * w, p + u * w + up, p + u * w + back + up, shade)
+	_b.quad("granite", p, p + u * w, p + u * w + back, p + back, shade)
+	_b.quad("granite", p + back + up, p + u * w + back + up, p + u * w + up, p + up, shade)
+	_face("granite", p, n, 0, 0, w, _h, -1.5, shade)
+	_glazing(p, n, w * 0.3, 0.1, w * 0.7, 2.2, -1.46, 2)
+	_face("granite", p, n, 0, -0.1, w, 0.16, 0.02, col * 0.75)
+	_slab("granite", p + u * w / 2 + Vector3.UP * 0.7, n, Vector3(w, 0.62, 0.04), Color(0.52, 0.54, 0.55))
+	_slab("metal", p + u * w / 2 + Vector3.UP * 1.12, n, Vector3(w, 0.05, 0.06))
+
+## The dark ground floor of a new house: stone, shop windows, a ledge above.
+func _street_floor(p: Vector3, n: Vector3, length: float, h: float, low: float) -> void:
+	var u := Vector3.UP.cross(n)
+	var stone := Color(0.3, 0.31, 0.33)
+	_face("granite", p, n, 0, low, length, 0.4, 0, stone)
+	var count := maxi(1, roundi(length / 3.4))
+	var w := length / count
+	for i in count:
+		var o := p + u * w * i
+		if w < 2.2 or i % 3 == 2:
+			_face("granite", o, n, 0, 0.4, w, h, 0, stone)
+			continue
+		_face("granite", o, n, 0, 0.4, 0.5, h, 0, stone)
+		_face("granite", o, n, w - 0.5, 0.4, w, h, 0, stone)
+		_face("granite", o, n, 0.5, 3.0, w - 0.5, h, 0, stone)
+		_glazing(o, n, 0.5, 0.4, w - 0.5, 3.0, -0.08, 2)
+	_slab("granite", p + u * length / 2 + Vector3.UP * (h - 0.12) + n * 0.1, n, Vector3(length + 0.1, 0.24, 0.3), stone * 0.8)
+
+func _look_door(look: String, p: Vector3, n: Vector3) -> void:
+	var u := Vector3.UP.cross(n)
+	var shell: Color = {"p43": LILAC, "kope": ASH, "green": Color(0.24, 0.25, 0.27)}[look]
+	_slab("plinth", p + Vector3.UP * 0.05 + n * 1.1, n, Vector3(3.0, 0.5, 2.2))
+	_slab("granite", p + Vector3.UP * 2.9 + n * 1.2, n, Vector3(3.3, 0.22, 2.4), shell)
+	for x: float in [-1.5, 1.5]:
+		_slab("granite", p + u * x + Vector3.UP * 1.55 + n * 0.9, n, Vector3(0.14, 2.6, 1.8), shell)
+	_slab("granite", p + Vector3.UP * 1.55 + n * 0.08, n, Vector3(2.9, 2.6, 0.16), shell * 0.9)
+	_slab("door", p + Vector3.UP * 1.35 + n * 0.18, n, Vector3(1.25, 2.1, 0.08))
+	_slab("metal", p + u * 0.42 + Vector3.UP * 1.3 + n * 0.26, n, Vector3(0.05, 0.4, 0.06))
+	_slab("lamp", p + Vector3.UP * 2.76 + n * 1.2, n, Vector3(0.5, 0.06, 0.2))
+
+## The garage: blank red brick, on the street side two rows of narrow windows and gates.
+func _brick_wall(a: Vector3, n: Vector3, length: float, bays: Array, sum: float, y0: float, top: float, low: float) -> void:
+	var u := Vector3.UP.cross(n)
+	var tall := top - y0
+	var x := 0.0
+	for i in bays.size():
+		var w: float = bays[i][1] * length / sum
+		var o := a + u * x + Vector3.UP * y0
+		x += w
+		_face(_wall, o, n, 0, low - y0, w, 0, 0, CLAY)
+		if bays[i][0] == "x" or tall < 4.0:
+			_face(_wall, o, n, 0, 0, w, tall, 0, CLAY)
+			if i == 0 and bays.size() > 1:
+				_face("dark", o, n, 0.5, 0, w - 0.3, 2.4, 0.02)
+			continue
+		_face(_wall, o, n, 0, 0, w, tall, 0, CLAY)
+		for y: float in [tall * 0.36, tall * 0.76]:
+			for k in 2:
+				_glazing(o, n, w * (0.2 + 0.4 * k), y, w * (0.2 + 0.4 * k) + 0.55, y + 0.8, 0.02, 1)
+				_slab("granite", o + u * (w * (0.2 + 0.4 * k) + 0.275) + Vector3.UP * (y - 0.04) + n * 0.05, n, Vector3(0.7, 0.07, 0.12), Color(0.5, 0.36, 0.3))
+	_face("granite", a + Vector3.UP * (top - 0.75), n, 0, 0, length, 0.06, 0.012, Color(0.55, 0.45, 0.4))
+	_slab("granite", a + u * length / 2 + Vector3.UP * (top + 0.04) + n * 0.04, n, Vector3(length + 0.1, 0.14, 0.45), Color(0.28, 0.14, 0.11))

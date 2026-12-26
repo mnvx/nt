@@ -70,3 +70,14 @@ Image.fromarray((np.clip(face * tone + (1 - face) * .74, 0, 1) * 235).astype(np.
 gy, gx = np.gradient(face * .9); nn = np.stack([-gx, gy, np.full_like(gx, .9)], -1); nn /= np.linalg.norm(nn, axis=-1, keepdims=True)
 Image.fromarray(((nn * .5 + .5) * 255).astype(np.uint8)).save(OUT + 'glazed_brick_normal.jpg', quality=92)
 Image.fromarray(((.85 - .45 * face) * 255).astype(np.uint8)).convert('RGB').save(OUT + 'glazed_brick_rough.jpg', quality=92)
+
+def surface(name, face, tone, deep):
+    """face: 1 on the surface, 0 in a groove. tone: brightness of the surface."""
+    Image.fromarray((np.clip(tone * (deep + (1 - deep) * face), 0, 1) * 235).astype(np.uint8)).convert('RGB').save(OUT + name + '_albedo.jpg', quality=92)
+    g_y, g_x = np.gradient(np.pad(face, 2, mode='wrap') * 1.2); g_y, g_x = g_y[2:-2, 2:-2], g_x[2:-2, 2:-2]; m = np.stack([-g_x, g_y, np.ones_like(g_x)], -1); m /= np.linalg.norm(m, axis=-1, keepdims=True)
+    Image.fromarray(((m * .5 + .5) * 255).astype(np.uint8)).save(OUT + name + '_normal.jpg', quality=92)
+    Image.fromarray(((.85 - .35 * face) * 255).astype(np.uint8)).convert('RGB').save(OUT + name + '_rough.jpg', quality=92)
+# Tiles on the panels of the P-43 towers: 4 x 2 tiles on 1.2 m. Ribs of the KOPE panels and of the metal on balconies: 8 on 1.2 m.
+yy, xx = np.mgrid[0:512, 0:512] / 512; a, b = xx * 4 % 1, yy * 2 % 1; edge = np.minimum(np.minimum(a, 1 - a) / 4, np.minimum(b, 1 - b) / 2)
+surface('facade_tile', np.clip((edge - .003) / .003, 0, 1), rng.uniform(.93, 1, (2, 4))[(yy * 2).astype(int), (xx * 4).astype(int)], .62)
+rib = xx * 8 % 1; surface('facade_rib', np.clip((np.abs(rib - .5) * 2 - .3) / .25, 0, 1), np.ones_like(xx), .8)

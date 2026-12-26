@@ -40,12 +40,12 @@ func is_empty() -> bool:
 	return _data.is_empty()
 
 ## A thin vertical bar without caps.
-func post(mat: String, foot: Vector3, height: float, side: float, turn: Basis) -> void:
+func post(mat: String, foot: Vector3, height: float, side: float, turn: Basis, col := Color.WHITE) -> void:
 	var up := Vector3.UP * height
 	for n: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]:
 		var o := foot + turn * (n * side / 2)
 		var u := turn * (Vector3.UP.cross(n) * side / 2)
-		quad(mat, o - u, o + u, o + u + up, o - u + up)
+		quad(mat, o - u, o + u, o + u + up, o - u + up, col)
 
 func tube(mat: String, a: Vector3, c: Vector3, r0: float, r1: float, sides: int) -> void:
 	var d := (c - a).normalized()

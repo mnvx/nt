@@ -774,5 +774,136 @@
    -23.67,
    17.51
   ]
- ]
+ ],
+ "looks": {
+  "_comment": "Houses made by photos: tmp/vl35.png (35, 31 k1, 39 Vilisa Latsisa) and tmp/vl42.png (42, 38 k1, 38 k2), Yandex panoramas of 2024. walls: from corner, to corner of the OSM outline (counter-clockwise), bays from left to right for a person who looks at the wall, optional color. Other walls get bays by their length. The sides that the photos do not show are a guess.",
+  "27479542": {
+   "look": "p43",
+   "walls": [
+    [
+     1,
+     3,
+     [["w3", 3.3], ["l2", 6.2], ["w2", 2.9], ["sm", 2.0], ["st", 1.9]]
+    ],
+    [
+     4,
+     5,
+     [["w3", 4.0], ["l2", 6.6], ["w2", 3.2], ["w3", 5.0]]
+    ],
+    [
+     6,
+     7,
+     [["w3", 4.0], ["l2", 6.6]]
+    ],
+    [
+     8,
+     0,
+     [["w3", 3.6], ["l2", 6.4], ["w2", 3.2], ["w2", 3.2], ["l2", 6.4], ["w3", 3.6]]
+    ]
+   ]
+  },
+  "27479574": {
+   "look": "p43",
+   "walls": [
+    [
+     1,
+     3,
+     [["w3", 3.3], ["l2", 6.2], ["w2", 2.9], ["sm", 2.0], ["st", 1.9]]
+    ],
+    [
+     4,
+     5,
+     [["w3", 4.0], ["l2", 6.6], ["w2", 3.2], ["w3", 5.0]]
+    ],
+    [
+     6,
+     7,
+     [["w3", 4.0], ["l2", 6.6]]
+    ],
+    [
+     8,
+     0,
+     [["w3", 3.6], ["l2", 6.4], ["w2", 3.2], ["w2", 3.2], ["l2", 6.4], ["w3", 3.6]]
+    ]
+   ]
+  },
+  "27479541": {
+   "look": "p43",
+   "walls": [
+    [
+     1,
+     3,
+     [["w3", 3.3], ["l2", 6.2], ["w2", 2.9], ["sm", 2.0], ["st", 1.9]]
+    ],
+    [
+     4,
+     5,
+     [["w3", 3.7], ["w3", 3.7]]
+    ],
+    [
+     6,
+     7,
+     [["w3", 3.7], ["l2", 6.6]]
+    ],
+    [
+     8,
+     9,
+     [["w3", 3.6], ["l2", 6.4], ["w2", 3.2], ["w3", 3.6], ["w3", 3.6]]
+    ],
+    [
+     10,
+     0,
+     [["w3", 3.5], ["l2", 6.4], ["w2", 3.0], ["w3", 3.4]]
+    ]
+   ]
+  },
+  "6878302": {
+   "look": "kope",
+   "levels": 22
+  },
+  "905538088": {
+   "look": "green",
+   "levels": 16,
+   "green": [7, 11, 24, 30, 36]
+  },
+  "905537524": {
+   "look": "green",
+   "levels": 16,
+   "glass": true,
+   "green": [13, 15, 27, 1]
+  }
+ },
+ "extra_buildings": [
+  {
+   "id": 42001,
+   "_comment": "Brick garage with two levels between the street and house 42, its roof is the yard of the house. On tmp/vl42.png, not in OSM.",
+   "look": "brick",
+   "level_with": 6878302, "above": 2.7,
+   "line": [[-180, -309], [-243, -410]],
+   "shape": [[4, 5.5], [4, 20], [44, 20], [44, 8.8], [104, 8.8], [104, 5.5]]
+  }
+ ],
+ "ravines": [
+  {
+   "_comment": "The height map has a step of 30 m and takes tree crowns for the ground, so the ravine of the Bratovka comes out as a shallow valley. The depth and the steep banks, 45 degrees, are from the author.",
+   "river": 147398008,
+   "depth": 10,
+   "stream": 1.6
+  }
+ ],
+ "drop_fences": [207305883],
+ "_fences": "The footpath between the school and the children's home, from tmp/path-33k1.png. The school fence is from OSM, moved away from the path at the south; it is tall around the football field.",
+ "fences": [
+  {"kind": "tall", "line": [[37, -34.6], [86.2, -25.1], [94.2, -70]]},
+  {"kind": "fence", "line": [[94.2, -70], [107.6, -144.6], [113.5, -162.9], [54.8, -175.4], [-11.1, -189.7], [-15.2, -171.8], [-36.4, -78.1], [-6.7, -70], [-12.7, -44.2], [37, -34.6]]},
+  {"kind": "low", "line": [[95, -28], [154, -15.5], [184, -44], [208, -84], [200, -92], [109.5, -112], [95, -28]]}
+ ],
+ "worn": [{"line": [[87.6, -18.5], [88.6, -20.5], [106.5, -123.2]], "width": 4.2}],
+ "tree_rows": [
+  {"line": [[92.4, -26], [107.6, -112]], "step": 4.6},
+  {"line": [[98.5, -30.5], [112.5, -108]], "step": 5.5},
+  {"line": [[103, -29], [112, -27]], "step": 4.5},
+  {"line": [[82, -23.5], [70, -25.9]], "step": 9}
+ ],
+ "path_lamps": [[90.6, -19.9], [94.9, -47], [99.9, -76], [104.9, -105]]
 }

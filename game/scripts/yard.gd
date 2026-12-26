@@ -151,6 +151,9 @@ func _make_materials() -> void:
 	mats["lamp"] = _mat(Color(0.9, 0.9, 0.85), 0.3)
 	mats["lamp"].emission_enabled = true
 	mats["lamp"].emission = Color(1, 0.86, 0.62)
+	mats["tiled"] = _tex("facade_tile", Color.WHITE, 1.2, 0.5)
+	mats["ribbed"] = _tex("facade_rib", Color.WHITE, 1.2, 0.9)
+	mats["clinker"] = _tex("glazed_brick", Color.WHITE, 1.0, 0.5)
 	mats["glazed_white"] = _tex("glazed_brick", Color(0.67, 0.69, 0.71), 1.0, 0.35)
 	mats["glazed_yellow"] = _tex("glazed_brick", Color(0.68, 0.63, 0.34), 1.0, 0.35)
 	mats["seam_yellow"] = _mat(Color(0.72, 0.7, 0.56), 0.9)
