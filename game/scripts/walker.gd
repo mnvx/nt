@@ -5,11 +5,14 @@ extends CharacterBody3D
 const WALK := 1.9
 const RUN := 5.2
 
+static var me: Walker                  # automatic doors look for the player
+
 var active := true
 var pitch := 0.0
 var bob := 0.0
 
 func _ready() -> void:
+	me = self
 	var c := CollisionShape3D.new()
 	var s := CapsuleShape3D.new()
 	s.radius = 0.28

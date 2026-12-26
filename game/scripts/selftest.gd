@@ -22,6 +22,10 @@ func _ready() -> void:
 		await _cars(yard)
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("--shop"):
+		await _shop(yard)
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--places"):
 		await _places(yard)
 		get_tree().quit()
@@ -102,6 +106,17 @@ func _ready() -> void:
 		["vl42", [-172, -301, 1.9], [-222, -372, 15], 1, 2],
 		["vl42_far", [-150, -270, 30], [-225, -370, 20], 1, 2],
 		["vl42_yard", [-180, -425, 1.8], [-204, -382, 25], 1, 2],
+		["vl44", [-104, -330, 1.9], [-109, -352, 3.6], 1, 2],
+		["shop_door", [-107.5, -349, 3.0], [-113.0, -356.5, 2.6], 1, 2],
+		["shop_step", [-109.6, -351.6, 3.0], [-112.3, -355.4, 1.35], 1, 2],
+		["shop_in", [-112.9, -355.4, 3.1], [-121.0, -368.2, 2.6], 1, 2],
+		["shop_far", [-126.6, -371.2, 3.1], [-113.0, -368.0, 2.6], 1, 2],
+		["shop_bread", [-113.8, -363.0, 3.0], [-116.2, -369.6, 2.4], 1, 2],
+		["shop_tills", [-114.0, -362.5, 3.2], [-103.8, -361.0, 2.6], 1, 2],
+		["shop_night", [-112.9, -355.4, 3.1], [-121.0, -368.2, 2.6], 3, 2],
+		["vl44_night", [-104, -334, 1.9], [-111, -352, 3.0], 3, 2],
+		["vl44_side", [-131, -340, 1.8], [-118, -358, 2.8], 1, 2],
+		["vl44_fence", [-70, -357, 1.8], [-94, -361, 2.4], 1, 2],
 		["vl38", [-243, -350, 1.8], [-300, -365, 22], 1, 2],
 		["vl38_back", [-330, -300, 25], [-280, -350, 18], 1, 2],
 		["row_tail", [-29, 10, 0.9], [-32, 15.5, 0.6], 1, 2],
@@ -219,6 +234,45 @@ func _stream(yard: Yard) -> void:
 		if not yard.world.ready_at(p):
 			late += 1
 	print("stream %d m: frames %d, ground missing %d, longest work %.1f ms, over 6 ms %d, tiles %d, far %d, memory %d MB" % [int(p.length()), frames, late, worst, over, World.tiles.size(), yard.world._far.size(), OS.get_static_memory_usage() / 1000000])
+
+## Walks up the stairs of the shop at Latsisa 44, through its doors and back.
+func _shop(yard: Yard) -> void:
+	yard.world.load_now(Vector3(-111, 0, 352))
+	var shops := yard.world.find_children("*", "Shop", true, false)
+	if shops.is_empty():
+		print("shop ERROR: not found")
+		return
+	var s: Shop = shops[0]
+	var w := yard.walker
+	var from := Time.get_ticks_msec()
+	var again := Shop.make(yard.mats, {"y": 0.0, "walls": [{"a": [0, 0], "b": [1, 0]}]})
+	var corners := 0
+	for mi: MeshInstance3D in again.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			corners += mi.mesh.surface_get_array_index_len(i)
+	print("shop: takes %d ms to make, %d triangles" % [Time.get_ticks_msec() - from, corners / 3])
+	again.free()
+	print("shop: made in the scene, %d solid parts, doors %.2f" % [s._body.get_child_count(), s.open])
+	w.global_position = s.to_global(Vector3(21.5, -1.2, 1.1))
+	w.velocity = Vector3.ZERO
+	for q: Array in [["landing", Vector3(14.7, 0, 1.1)], ["doors", Vector3(14.7, 0, -1.6)], ["hall", Vector3(14.9, 0, -4)], ["aisle", Vector3(15.3, 0, -14)], ["milk", Vector3(14.2, 0, -28.2)], ["left aisle", Vector3(1.4, 0, -28)], ["fruit", Vector3(4.2, 0, -12.5)], ["tills", Vector3(4.2, 0, -7)], ["around the bottles", Vector3(10.2, 0, -6.35)], ["back in the hall", Vector3(14.9, 0, -5.5)], ["out", Vector3(14.7, 0, 1.1)], ["down", Vector3(8.0, -1.4, 1.1)]]:
+		var to: Vector3 = q[1]
+		var t := 0.0
+		var key := InputEventKey.new()
+		key.physical_keycode = KEY_W
+		key.pressed = true
+		Input.parse_input_event(key)
+		while t < 25.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var d := s.to_global(to) - w.global_position
+			d.y = 0.0
+			if d.length() < 0.35:
+				break
+			w.rotation.y = atan2(-d.x, -d.z)
+		var p := s.to_local(w.global_position)
+		print("shop %s: %s after %.1f s at (%.1f, %.2f, %.1f), doors %.2f" % [q[0], "OK" if Vector2(p.x - to.x, p.z - to.z).length() < 0.5 else "ERROR stuck", t, p.x, p.y, p.z, s.open])
+	print("shop doors after leaving: %.2f" % s.open)
 
 ## Loads 40 random places and compares the ground numbers with what a ray hits.
 func _places(yard: Yard) -> void:

@@ -857,6 +857,7 @@
     ]
    ]
   },
+  "359568401": {"_comment": "The shop, tmp/vl44.png", "look": "shop", "walls": [[0, 3, [["front", 17.6]]], [3, 2, [["side", 38.9]]], [2, 1, [["x", 17.6]]], [1, 0, [["x", 38.9]]]]},
   "6878302": {
    "look": "kope",
    "levels": 22
@@ -891,6 +892,8 @@
    "stream": 1.6
   }
  ],
+ "_fence_kinds": "White concrete slabs around the institute, on tmp/vl44.png.",
+ "fence_kinds": {"54690930": "white", "581246400": "white", "581246401": "white", "581246405": "white"},
  "drop_fences": [207305883],
  "_fences": "The footpath between the school and the children's home, from tmp/path-33k1.png. The school fence is from OSM, moved away from the path at the south; it is tall around the football field.",
  "fences": [

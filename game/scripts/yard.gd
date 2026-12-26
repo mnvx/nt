@@ -157,9 +157,31 @@ func _make_materials() -> void:
 	mats["glazed_white"] = _tex("glazed_brick", Color(0.67, 0.69, 0.71), 1.0, 0.35)
 	mats["glazed_yellow"] = _tex("glazed_brick", Color(0.68, 0.63, 0.34), 1.0, 0.35)
 	mats["seam_yellow"] = _mat(Color(0.72, 0.7, 0.56), 0.9)
-	for k: String in ["mural_0", "mural_1", "mural_2", "mural_3", "sign_22k1"]:
+	for k: String in ["mural_0", "mural_1", "mural_2", "mural_3", "sign_22k1", "sign_5"]:
 		mats[k] = _mat(Color.WHITE, 0.6)
 		mats[k].albedo_texture = load("res://tex/%s.png" % k)
+	mats["sign_5"].emission_enabled = true          # the sign of the shop glows a little
+	mats["sign_5"].emission_texture = mats["sign_5"].albedo_texture
+	mats["sign_5"].emission_energy_multiplier = 0.35
+	mats["plain"] = _mat(Color.WHITE, 0.55)
+	mats["goods"] = _mat(Color.WHITE, 0.4)
+	mats["goods"].albedo_texture = load("res://tex/shop.png")
+	mats["shop_floor"] = _mat(Color.WHITE, 0.32)
+	mats["shop_floor"].albedo_texture = load("res://tex/shop_floor.png")
+	mats["shop_floor"].uv1_scale = Vector3.ONE / 1.2
+	mats["shop_line"] = _mat(Color.WHITE, 0.5)
+	mats["shop_line"].albedo_texture = load("res://tex/shop_line.png")
+	mats["shop_line"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mats["shop_line"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mats["shop_floor"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mats["shine"] = _mat(Color.WHITE, 0.5)          # lamps and signs that are always on
+	mats["shine"].albedo_texture = null
+	mats["shine"].emission_enabled = true
+	mats["shine"].emission = Color(1, 0.97, 0.9)
+	mats["shine"].emission_energy_multiplier = 1.6
+	mats["clear"] = _mat(Color(0.75, 0.85, 0.85, 0.16), 0.04, 0.2)
+	mats["clear"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mats["clear"].cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["bark"] = _tex("bark_brown_02", Color(0.33, 0.29, 0.25), 1.0)
 	mats["bark"].albedo_color = Color(0.75, 0.75, 0.75)
 	for p: Array in [["leaves", "leaves", 0.05, Color(1, 1, 1)], ["blades", "grass", 0.05, Color(1, 1, 0.95)]]:

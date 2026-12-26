@@ -700,6 +700,8 @@ const UMBER := Color(0.25, 0.22, 0.23)
 const SAGE := Color(0.6, 0.68, 0.62)
 const PAINT_WHITE := Color(0.9, 0.91, 0.91)
 const LEAF := [Color(0.62, 0.79, 0.44), Color(0.7, 0.84, 0.53), Color(0.56, 0.71, 0.4), Color(0.6, 0.66, 0.42), Color(0.66, 0.82, 0.5)]
+const CLAD := Color(0.72, 0.74, 0.76)
+const PORCH := Vector2(12.0, 17.0)       # the landing of the shop along its front wall
 const CLAY := Color(0.33, 0.19, 0.155)
 
 func _look(d: Dictionary) -> void:
@@ -709,12 +711,12 @@ func _look(d: Dictionary) -> void:
 	var y0: float = d["y"]
 	var low: float = d["low"] - 1.0
 	_h = d["level"]
-	_wall = {"p43": "tiled", "kope": "ribbed", "green": "granite", "brick": "clinker"}[look]
+	_wall = {"p43": "tiled", "kope": "ribbed", "green": "granite", "brick": "clinker", "shop": "granite"}[look]
 	_seam = "granite"
 	if look == "green":
 		_frame = "dark"
 	var top := y0 + ground + levels * _h
-	var crown := {"p43": 0.9, "kope": 1.0, "green": 1.5, "brick": 0.0}[look] as float
+	var crown := {"p43": 0.9, "kope": 1.0, "green": 1.5, "brick": 0.0, "shop": 0.0}[look] as float
 	for w: Dictionary in d["walls"]:
 		var a := Vector3(w["a"][0], 0, -w["a"][1])
 		var u := Vector3(w["b"][0], 0, -w["b"][1]) - a
@@ -723,7 +725,7 @@ func _look(d: Dictionary) -> void:
 			continue
 		u /= length
 		var n := u.cross(Vector3.UP)
-		var col: Color = {"p43": MINT, "kope": ASH, "green": PAINT_WHITE, "brick": CLAY}[look]
+		var col: Color = {"p43": MINT, "kope": ASH, "green": PAINT_WHITE, "brick": CLAY, "shop": CLAD}[look]
 		match w["color"]:
 			"end": col = LILAC
 			"sage": col = SAGE
@@ -731,6 +733,9 @@ func _look(d: Dictionary) -> void:
 		var sum := 0.0
 		for bay: Array in w["bays"]:
 			sum += bay[1]
+		if look == "shop":
+			_shop_wall(a + Vector3.UP * y0, n, length, w["bays"][0][0], low - y0)
+			continue
 		if look == "brick":
 			_brick_wall(a, n, length, w["bays"], sum, y0, top, low)
 			continue
@@ -765,7 +770,7 @@ func _look(d: Dictionary) -> void:
 			q.append(Vector3(roof[i + k][0], top + (0.02 if look == "brick" else 0.1), -roof[i + k][1]))
 			middle += q[k] / roof.size()
 		_b.tri("roof", q[0], q[1], q[2])
-	if look == "brick":
+	if look in ["brick", "shop"]:
 		return
 	var first: Dictionary = d["walls"][0]
 	var turn := Basis(Vector3.UP, atan2(first["b"][1] - first["a"][1], first["b"][0] - first["a"][0]))
@@ -973,3 +978,79 @@ func _brick_wall(a: Vector3, n: Vector3, length: float, bays: Array, sum: float,
 				_slab("granite", o + u * (w * (0.2 + 0.4 * k) + 0.275) + Vector3.UP * (y - 0.04) + n * 0.05, n, Vector3(0.7, 0.07, 0.12), Color(0.5, 0.36, 0.3))
 	_face("granite", a + Vector3.UP * (top - 0.75), n, 0, 0, length, 0.06, 0.012, Color(0.55, 0.45, 0.4))
 	_slab("granite", a + u * length / 2 + Vector3.UP * (top + 0.04) + n * 0.04, n, Vector3(length + 0.1, 0.14, 0.45), Color(0.28, 0.14, 0.11))
+
+## The shop: grey panels, a band of windows, a coloured stripe on top, on the street side the entrance in the corner.
+func _shop_wall(p: Vector3, n: Vector3, length: float, kind: String, low: float) -> void:
+	var u := Vector3.UP.cross(n)
+	var top := 7.0
+	var seam := CLAD * 0.72
+	var glass := Vector2(0.8, 11.6) if kind == "front" else Vector2(2.5, 16.0) if kind == "side" else Vector2.ZERO
+	var hole := Vector2(12.2, 16.9) if kind == "front" else Vector2(length, length)
+	_face("granite", p, n, 0, low, length, 1.0, 0.03, Color(0.4, 0.41, 0.43))
+	# Panels below, above and beside the windows and the entrance.
+	_face("granite", p, n, 0, 1.0, length, 1.5, 0, CLAD)
+	_face("granite", p, n, 0, 1.5, hole.x, 2.2, 0, CLAD)
+	_face("granite", p, n, 0, 4.4, length, top, 0, CLAD)
+	var x := 0.0
+	for q: Vector2 in ([glass, hole] if glass.y > 0.0 else [hole]):
+		_face("granite", p, n, x, 2.2, q.x, 4.4, 0, CLAD)
+		x = q.y
+	if kind == "front":
+		_face("granite", p, n, hole.y, 1.5, length, 4.4, 0, CLAD)
+	for y: float in [1.6, 5.0, 5.6]:
+		_face("granite", p, n, 0, y, hole.x if y < 2.0 else length, y + 0.02, 0.006, seam)
+	var count := roundi(length / 1.35)
+	for i in range(1, count):
+		x = length * i / count
+		_face("granite", p, n, x, 4.4, x + 0.02, 6.0, 0.006, seam)
+		if x < hole.x:
+			_face("granite", p, n, x, 1.0, x + 0.02, 2.2 if x > glass.x and x < glass.y else 4.4, 0.006, seam)
+	if glass.y > 0.0:
+		# The glass is in shop.gd: the hall is seen through it.
+		var panes := roundi((glass.y - glass.x) / 1.8)
+		for i in panes + 1:
+			_slab("frame", p + u * lerpf(glass.x, glass.y, float(i) / panes) + Vector3.UP * 3.3, n, Vector3(0.08, 2.2, 0.08))
+		for y: float in [2.2, 4.4]:
+			_slab("frame", p + u * (glass.x + glass.y) / 2 + Vector3.UP * y, n, Vector3(glass.y - glass.x + 0.08, 0.08, 0.08))
+	var stripe: Color = {"front": Color(0.36, 0.68, 0.16), "side": Color(0.52, 0.66, 0.78)}.get(kind, CLAD * 0.85)
+	_slab("granite", p + u * length / 2 + Vector3.UP * 6.5 + n * 0.02, n, Vector3(length + 0.1, 1.0, 0.16), stripe)
+	if kind != "front":
+		return
+	# The recess with the doors.
+	var up := Vector3.UP * 2.9
+	var a := p + u * hole.x + Vector3.UP * 1.5
+	var b := p + u * hole.y + Vector3.UP * 1.5
+	var back := -n * 1.6
+	var shade := CLAD * 0.8
+	_b.quad("granite", a, a + back, a + back + up, a + up, shade)
+	_b.quad("granite", b + back, b, b + up, b + back + up, shade)
+	_b.quad("granite", a, b, b + back, a + back, shade * 0.7)
+	_b.quad("granite", a + back + up, b + back + up, b + up, a + up, shade)
+	# The doors themselves and everything behind them are in shop.gd.
+	var tan := Color(0.6, 0.55, 0.48)
+	_face("granite", p, n, hole.x, 1.5, Shop.DOOR.x, 4.4, -1.6, tan)
+	_face("granite", p, n, Shop.DOOR.y, 1.5, hole.y, 4.4, -1.6, tan)
+	_face("granite", p, n, Shop.DOOR.x, 4.0, Shop.DOOR.y, 4.4, -1.6, tan)
+	_slab("lamp", p + u * 14.6 + Vector3.UP * 4.36 - n * 0.8, n, Vector3(1.4, 0.05, 0.3))
+	# The green canopy and the sign above it.
+	_slab("granite", p + u * 14.85 + Vector3.UP * 5.05 + n * 0.25, n, Vector3(6.1, 1.2, 0.7), Color(0.36, 0.68, 0.16))
+	_slab("granite", p + u * 14.1 + Vector3.UP * 6.6 + n * 0.12, n, Vector3(7.3, 1.85, 0.4), Color(0.69, 0.64, 0.55))
+	var s := p + u * 10.5 + Vector3.UP * 5.7 + n * 0.33
+	_b.picture("sign_5", s, s + u * 7.2, s + u * 7.2 + Vector3.UP * 1.8, s + Vector3.UP * 1.8)
+	# The landing, ten steps down on each side, steel rails.
+	var stone := Color(0.55, 0.56, 0.57)
+	_slab("granite", p + u * (PORCH.x + PORCH.y) / 2 + Vector3.UP * (1.5 + low) / 2 + n * 1.1, n, Vector3(PORCH.y - PORCH.x, 1.5 - low, 2.2), stone)
+	for side: float in [-1.0, 1.0]:
+		var edge := PORCH.x if side < 0.0 else PORCH.y
+		for i in 9:
+			var h := 1.5 - 0.15 * (i + 1)
+			_slab("granite", p + u * (edge + side * (i + 0.5) * 0.33) + Vector3.UP * (h + low) / 2 + n * 1.1, n, Vector3(0.33, h - low, 2.2), stone * (0.92 if i % 2 == 0 else 1.0))
+		var from := p + u * edge + n * 2.12 + Vector3.UP * 1.5
+		var to := from + u * side * 3.0 - Vector3.UP * 1.36
+		for y: float in [0.45, 0.7, 0.95]:
+			_b.tube("post", from + Vector3.UP * y, to + Vector3.UP * y, 0.025, 0.025, 6)
+		for k in 4:
+			var foot := from.lerp(to, k / 3.0)
+			_b.tube("post", foot, foot + Vector3.UP * 0.95, 0.025, 0.025, 6)
+	for y: float in [0.45, 0.7, 0.95]:
+		_b.tube("post", p + u * PORCH.x + n * 2.12 + Vector3.UP * (1.5 + y), p + u * PORCH.y + n * 2.12 + Vector3.UP * (1.5 + y), 0.025, 0.025, 6)

@@ -81,3 +81,9 @@ def surface(name, face, tone, deep):
 yy, xx = np.mgrid[0:512, 0:512] / 512; a, b = xx * 4 % 1, yy * 2 % 1; edge = np.minimum(np.minimum(a, 1 - a) / 4, np.minimum(b, 1 - b) / 2)
 surface('facade_tile', np.clip((edge - .003) / .003, 0, 1), rng.uniform(.93, 1, (2, 4))[(yy * 2).astype(int), (xx * 4).astype(int)], .62)
 rib = xx * 8 % 1; surface('facade_rib', np.clip((np.abs(rib - .5) * 2 - .3) / .25, 0, 1), np.ones_like(xx), .8)
+
+ITALIC = next((f for f in ('/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf', '/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf') if os.path.exists(f)), None)
+if ITALIC:                                     # the shop at Vilisa Latsisa 44
+    im = Image.new('RGB', (1024, 260), (176, 163, 140)); d = ImageDraw.Draw(im); f = lambda s: ImageFont.truetype(ITALIC, s)
+    d.ellipse([40, 38, 224, 222], outline='white', width=14); d.text((130, 130), '5', font=f(150), fill='white', anchor='mm'); d.text((610, 128), 'Пятёрочка', font=f(142), fill='white', anchor='mm')
+    im.save(OUT + 'sign_5.png')

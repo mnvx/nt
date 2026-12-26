@@ -88,7 +88,7 @@ wood, water, parks, play, pitch, barrier, streams, rails = [], [], [], [], [], [
 barrier += [(f['kind'], LineString(f['line'])) for f in fix.get('fences', [])]
 for e in load('areas'):
     t = e.get('tags', {})
-    if t.get('barrier') in ('fence', 'wall') and e['type'] == 'way' and e['id'] not in fix.get('drop_fences', []): barrier.append((t['barrier'], LineString([loc(q) for q in e['geometry'] if q])))
+    if t.get('barrier') in ('fence', 'wall') and e['type'] == 'way' and e['id'] not in fix.get('drop_fences', []): barrier.append((fix.get('fence_kinds', {}).get(str(e['id']), t['barrier']), LineString([loc(q) for q in e['geometry'] if q])))
     if t.get('waterway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': streams.append(LineString([loc(q) for q in e['geometry'] if q]).buffer(RAVINE[e['id']]['stream'] if e['id'] in RAVINE else 4 if t['waterway'] == 'river' else 1.2))
     if e['id'] in RAVINE: RAVINE[e['id']]['l'] = LineString([loc(q) for q in e['geometry'] if q])
     if t.get('railway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': rails.append(LineString([loc(q) for q in e['geometry'] if q]))
@@ -455,7 +455,7 @@ def custom_house(b, ox, oy, by):
         for i in range(n + 1): x, y = a[0] + (z[0] - a[0]) * i / n, a[1] + (z[1] - a[1]) * i / n; low = float(hy(x, y)) - 0.4; blocks.append([round(x - ox, 2), round((by + g['bottom'] + low) / 2, 2), round(oy - y, 2), yaw, 0.55, round(by + g['bottom'] - low, 2), 0.55, 'granite'])
     return {'ground': s['ground'], 'level': s['level'], 'parts': out}, blocks, vol
 
-LOOKS = {'p43': (1.1, 2.8, (150, 190, 168)), 'kope': (1.1, 2.8, (168, 172, 162)), 'green': (4.0, 2.95, (196, 206, 190)), 'brick': (0, 3.3, (74, 42, 36))}     # ground floor, level, color from afar
+LOOKS = {'p43': (1.1, 2.8, (150, 190, 168)), 'kope': (1.1, 2.8, (168, 172, 162)), 'green': (4.0, 2.95, (196, 206, 190)), 'brick': (0, 3.3, (74, 42, 36)), 'shop': (1.5, 5.1, (184, 189, 194))}     # ground floor, level, color from afar
 def look_house(b, p, s):
     """A house made by a photo. Bays come from corrections.json, or from the length and the direction of a wall."""
     c = b['corners'] or list(p.exterior.coords)[:-1]; n = len(c); look = s['look']; at_ = {}

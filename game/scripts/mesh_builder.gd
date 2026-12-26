@@ -5,7 +5,8 @@ extends RefCounted
 var _data := {}
 
 ## Corners go counter-clockwise for a viewer who looks at the front side.
-func quad(mat: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col := Color.WHITE) -> void:
+## With `part` the quad shows this part of the picture, in shares of its size.
+func quad(mat: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col := Color.WHITE, part := Rect2()) -> void:
 	if not _data.has(mat):
 		_data[mat] = [PackedVector3Array(), PackedVector3Array(), PackedFloat32Array(),
 			PackedColorArray(), PackedVector2Array(), PackedInt32Array()]
@@ -19,7 +20,10 @@ func quad(mat: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col := Co
 		s[1].append(n)
 		s[2].append_array([u.x, u.y, u.z, 1.0])
 		s[3].append(col)
-		s[4].append(Vector2(p.dot(u), -p.dot(up)))
+		if not part.has_area():
+			s[4].append(Vector2(p.dot(u), -p.dot(up)))
+	if part.has_area():
+		s[4].append_array([Vector2(part.position.x, part.end.y), part.end, Vector2(part.end.x, part.position.y), part.position])
 	s[5].append_array([i, i + 2, i + 1, i, i + 3, i + 2])
 
 ## A quad that shows a whole picture.
@@ -33,8 +37,8 @@ func picture(mat: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> voi
 	uv[n - 1] = Vector2(0, 0)
 	_data[mat][4] = uv
 
-func tri(mat: String, a: Vector3, b: Vector3, c: Vector3) -> void:
-	quad(mat, a, b, c, c)
+func tri(mat: String, a: Vector3, b: Vector3, c: Vector3, col := Color.WHITE) -> void:
+	quad(mat, a, b, c, c, col)
 
 func is_empty() -> bool:
 	return _data.is_empty()

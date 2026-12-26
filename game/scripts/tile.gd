@@ -230,6 +230,8 @@ func _buildings() -> void:
 			for q: Array in d["doors"]:
 				var out := Vector3(q[2], 0, -q[3])
 				_solid(body, Vector3(q[0], d["y"] + 0.05, -q[1]) + out * 1.1, Vector3(3.0, 0.5, 2.2), atan2(out.x, out.z))
+		if d["style"] == "look" and d["look"] == "shop":
+			parts.append(Shop.make(_mats, d))
 		if d.has("flat_top"):
 			# People can stand on this roof: a flat surface, and walls that end there.
 			var roof := PackedVector3Array()
@@ -241,7 +243,7 @@ func _buildings() -> void:
 			var cs := CollisionShape3D.new()
 			cs.shape = top
 			body.add_child(cs)
-		for ring: Array in d["rings"] if not d.has("solid") else []:
+		for ring: Array in d["rings"] if not d.has("solid") and d.get("look") != "shop" else []:
 			for i in ring.size():
 				var c: Array = ring[(i + 1) % ring.size()]
 				var a := Vector3(ring[i][0], d["y"], -ring[i][1])
@@ -265,7 +267,8 @@ func _buildings() -> void:
 func _fence(f: Dictionary, body: StaticBody3D) -> void:
 	var b := MeshBuilder.new()
 	var line: Array = f["line"]
-	var concrete: bool = f["kind"] == "wall"
+	var white: bool = f["kind"] == "white"
+	var concrete: bool = white or f["kind"] == "wall"
 	var tall: bool = f["kind"] == "tall"
 	var high := 4.0 if tall else 1.6
 	for i in line.size() - 1:
@@ -280,7 +283,7 @@ func _fence(f: Dictionary, body: StaticBody3D) -> void:
 			var o := _at(p.x, p.y)
 			if concrete:
 				var tone := _rng.randf_range(0.85, 1.0)
-				b.box("panel", o + Vector3.UP * 1.0, Vector3(w - 0.04, 2.5, 0.12), Color(tone, tone, tone), turn)
+				b.box("granite" if white else "panel", o + Vector3.UP * 1.0, Vector3(w - 0.04, 2.5, 0.12), Color(tone, tone, tone) * (0.86 if white else 1.0), turn)
 				b.box("plinth", o + turn * Vector3(-w / 2, 1.0, 0), Vector3(0.2, 2.7, 0.22), Color.WHITE, turn)
 			else:
 				var paint: String = {"tall": "post", "low": "metal"}.get(f["kind"], "bars")
