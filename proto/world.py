@@ -228,6 +228,14 @@ say('terrain %.0f .. %.0f m' % (H.min(), H.max()))
 
 # --- Bridges: every bridge lifts the roads around it, so that ramps have a drivable slope
 cars = [w for w in W if w['k'] == 'car']
+big_tree = STRtree([w['l'] for w in cars if w['t']['highway'].split('_')[0] in ('motorway', 'trunk', 'primary', 'secondary')] or [Point(1e7, 1e7)])
+def decay(w):
+    """How broken the asphalt of a road is, 0..1, only in Russian towns: big roads are whole, small ones far from them are the worst."""
+    if MODERN or w['pave'] or w['bridge'] or w['k'] != 'car': return 0.0
+    base = {'service': .5, 'unclassified': .5, 'track': .6, 'residential': .3, 'living_street': .3, 'tertiary': .05}.get(w['t']['highway'], 0.0)
+    if not base: return 0.0
+    m = w['l'].interpolate(0.5, normalized=True); far = m.distance(big_tree.geometries[big_tree.nearest(m)])
+    return min(1.0, base + min(far, 1500) / 1500 * .45) * (1.0 if TOWN else .6)      # Moscow keeps its yards better than a small town
 tree = STRtree([w['l'] for w in cars]); rtree = STRtree(rails)
 for w in W: w['l'] = shapely.segmentize(w['l'], 12.0) if w['k'] == 'car' else w['l']
 graph, lift = {}, {}
@@ -663,6 +671,20 @@ for b in B:
     ref = t.get('design:ref', ''); ref = ref if isinstance(ref, str) else ''
     kit = fix['kits'][str(b['id'])] if str(b['id']) in fix.get('kits', {}) else ('k4' if b['lv'] <= 4 else 'k335' if b['lv'] == 5 else 'p9') if TOWN else '1605' if ref.startswith('1605') else 'p47' if ref.startswith('П47') else 'k5' if b['lv'] <= 5 else ('p47', '1605', 'p9')[b['id'] % 3]
     b['front'] = (d, f, o, kit)
+# --- Old European houses: older than 1941 by the map, or without a year they stand wall to wall and have 2 to 7 floors.
+# On 540 houses of Belgrade with a year this guess is right for 9 of 10 houses that it calls old
+def year_of(t):
+    m = re.search(r'\d{4}', str(t.get('start_date', ''))) or re.search(r'C(\d\d)', str(t.get('start_date', '')))
+    return 0 if not m else int(m[0]) if len(m[0]) == 4 else int(m[1]) * 100 - 50
+OLD = ('apartments', 'yes', 'residential', 'office', 'commercial', 'hotel', 'retail', 'house', 'terrace', 'civic', 'government', 'public')
+if STYLE == 'world':
+    for b in B:
+        t, p = b['t'], b['p']; y = year_of(t)
+        if 'tall' in b or p.geom_type != 'Polygon' or t.get('building') not in OLD: continue
+        if y: b['classic'] = y < 1941 and b['lv'] <= 9; continue
+        if not 2 <= b['lv'] <= 7 or not 80 < p.area < 2500: continue
+        near = [B[i]['p'] for i in btree.query(p.buffer(0.6)) if B[i] is not b]
+        b['classic'] = bool(near) and p.exterior.intersection(unary_union(near).buffer(0.6)).length > 0.12 * p.exterior.length
 # --- Bent panel houses from corrections: entrances, passages, bays along every wall
 for b in B:
     s = fix.get('series', {}).get(str(b['id']))
@@ -958,6 +980,70 @@ def rut_shapes(w, a, e):
 
 # --- One tile ---------------------------------------------------------------
 R256 = lambda a: np.round(np.asarray(a, np.float64) * 256) / 256
+def slab_joints(w):
+    """The joints across a road of slabs: the distance along it, the middle, the direction across. Slabs of 6 m or of 3 m."""
+    l = w['l']; step = 6.0 if w['t'].get('surface') == 'concrete' else 3.0
+    for s in np.arange(step / 2, l.length - .3, step):
+        a, b = np.array(l.interpolate(s - .2).coords[0]), np.array(l.interpolate(s + .2).coords[0]); n = np.array([a[1] - b[1], b[0] - a[0]]); n /= max(np.linalg.norm(n), 1e-6)
+        yield s, (a + b) / 2, n, step
+
+def wear(rough, tile, G):
+    """Old slabs: (wide joints that grow grass, pieces broken out of the corners and edges). Every joint has its own random numbers,
+    so a tile and its neighbour break the same corners."""
+    seams, chips = [], []; near = tile.buffer(20)
+    for w in rough:
+        if w['pave'] != 'slabs' or not w['l'].intersects(near): continue
+        hw = w['hw'] + .7
+        if w['hw'] > 1.4: seams.append(w['l'].intersection(near).buffer(.03 + (w['id'] % 7) * .015, cap_style='flat'))     # two slabs side by side
+        for k, (s, m, n, step) in enumerate(slab_joints(w)):
+            if not near.contains(Point(m)): continue
+            r = np.random.default_rng((w['id'] * 7919 + k) % 2 ** 32); t = np.array([-n[1], n[0]]); wd = r.uniform(.03, .22)
+            if wd > .08: seams.append(LineString([m - n * hw, m + n * hw]).buffer(wd / 2, cap_style='flat'))
+            for _ in range(3):
+                hit, u, v, size = r.random(), r.uniform(-1, 1), r.uniform(-.4, .4), r.uniform(.2, .7) * (2.2 if r.random() < .12 else 1)
+                if hit < .33:
+                    o = m + n * u * w['hw'] + t * v; a_ = np.sort(r.uniform(0, 2 * np.pi, 7)); rad = size * r.uniform(.45, 1, 7)
+                    chips.append(Polygon(o + np.stack([np.cos(a_) * rad, np.sin(a_) * rad], 1)).buffer(0))
+    return shapely.union_all(seams, **G) if seams else Polygon(), shapely.union_all(chips, **G) if chips else Polygon()
+
+def broken(ws, tile, G):
+    """Old asphalt: (potholes, bites of the edges where the asphalt became earth). Every 4 m of a road has its own random numbers."""
+    holes, bites = [], []; near = tile.buffer(20)
+    def blob(o, size, r):
+        a_ = np.sort(r.uniform(0, 2 * np.pi, 8)); rad = size * r.uniform(.5, 1, 8)
+        return Polygon(o + np.stack([np.cos(a_) * rad, np.sin(a_) * rad], 1)).buffer(0)
+    for w in ws:
+        k = decay(w)
+        if k < .3 or not w['l'].intersects(near): continue
+        l = w['l']
+        for j, s in enumerate(np.arange(2.0, l.length - 1.0, 4.0)):
+            a, b = np.array(l.interpolate(s - .2).coords[0]), np.array(l.interpolate(s + .2).coords[0]); m = (a + b) / 2
+            if not near.contains(Point(m)): continue
+            n = np.array([a[1] - b[1], b[0] - a[0]]); n /= max(np.linalg.norm(n), 1e-6); t = np.array([-n[1], n[0]]); r = np.random.default_rng((w['id'] * 104729 + j) % 2 ** 32)
+            hit, u, v, size = r.random(), r.uniform(-.75, .75), r.uniform(-1.5, 1.5), r.uniform(.3, .8) * (1 + k)
+            if hit < (k - .25) * .45: holes.append(blob(m + n * u * w['hw'] + t * v, size, r))
+            for side in (-1, 1):
+                hit, v, size = r.random(), r.uniform(-1.5, 1.5), r.uniform(.4, 1.1) * k * 1.6
+                if hit < (k - .2) * .7: bites.append(blob(m + n * side * w['hw'] + t * v, size, r))
+    return shapely.union_all(holes, **G) if holes else Polygon(), shapely.union_all(bites, **G) if bites else Polygon()
+
+def cracks(rough):
+    """Thin broken lines over the slabs, from a joint into the slab."""
+    out = []
+    for w in rough:
+        if w['pave'] != 'slabs': continue
+        for k, (s, m, n, step) in enumerate(slab_joints(w)):
+            r = np.random.default_rng((w['id'] * 6007 + k) % 2 ** 32)
+            if r.random() > .45: continue
+            t = np.array([-n[1], n[0]]) * (1 if r.random() < .5 else -1); p = m + n * r.uniform(-.9, .9) * w['hw']; pts = [p]; d = t
+            for _ in range(r.integers(2, 5)):
+                ang = r.uniform(-.7, .7); d = np.array([d[0] * np.cos(ang) - d[1] * np.sin(ang), d[0] * np.sin(ang) + d[1] * np.cos(ang)]); p = p + d * r.uniform(.3, .9); pts.append(p)
+            out.append(LineString(pts))
+    return out
+
+def polys_l(g):
+    return [q for q in getattr(g, 'geoms', [g]) if q.geom_type == 'LineString' and not q.is_empty]
+
 def drape(g, up, ox, oy):
     """Cuts a region by the terrain grid and triangulates it, so all layers share one surface."""
     vs, ix, seen = [], [], {}; parts = polys(g)
@@ -1068,7 +1154,8 @@ def look_house(b, p, s):
     return [(c[a], c[z], bays, col) for a, z, bays, col in out], doors
 
 def stairs_fit(p, at_, n):
-    """How to put a staircase behind a door: [mirrored, left wing, right wing] of the landings, or None if the house is too narrow.
+    """How to put a staircase behind a door: [mirrored, left wing, right wing, lift] of the landings, or None if the house is too narrow.
+    lift: the shaft of a lift fits behind the landings, game/scripts/lift.gd.
     The numbers repeat game/scripts/stairs.gd: the lane from the door, the flights to the right of it, the landings with doors behind them."""
     u = np.array([-n[1], n[0]]); room = p.buffer(0.1, join_style='mitre')
     if not room.contains(Point(at_ - n * 0.3)): return None
@@ -1076,14 +1163,25 @@ def stairs_fit(p, at_, n):
     for left, right in ((1, 1), (1, 0), (0, 1), (0, 0)):
         for flip in (0, 1):
             k = -1 if flip else 1
-            if room.contains(unary_union([rect(-0.85 * k, 2.25 * k, 0.0, 4.3), rect((-0.85 - 1.2 * left) * k, (2.25 + 1.2 * right) * k, 4.2, 6.9)])): return [flip, left, right]
+            if room.contains(unary_union([rect(-0.85 * k, 2.25 * k, 0.0, 4.3), rect((-0.85 - 1.2 * left) * k, (2.25 + 1.2 * right) * k, 4.2, 6.9)])): return [flip, left, right, int(room.contains(rect(-0.75 * k, 0.95 * k, 6.8, 8.8)))]
     return None
 
 def near_ent(p):
     return [ent[i] for i in etree.query(p.buffer(1.2)) if p.exterior.distance(ent[i]) < 1.2]
 
-def tower_doors(b, q, near):
-    """Doors of a house that has no description: at the entrances of the map, or one in the middle of a long wall."""
+def road_gap(a, z):
+    """How far the middle of a wall is from the nearest road for cars, at most 99 m."""
+    m = Point((a[0] + z[0]) / 2, (a[1] + z[1]) / 2)
+    return min([m.distance(drive_tree.geometries[k]) for k in drive_tree.query(m.buffer(60))], default=99)
+
+def neighbours(b, q):
+    """The houses that stand close: no door and no window goes into their walls."""
+    near = [B[i]['p'] for i in btree.query(q.buffer(0.8)) if B[i] is not b]
+    return unary_union(near).buffer(0.6) if near else Polygon()
+
+def tower_doors(b, q, near, avoid=None, street=False):
+    """Doors of a house that has no description: at the entrances of the map, or one in the middle of a long wall.
+    avoid: a door never looks into it. street: without entrances on the map the door is on the wall nearest to a road."""
     c = list(q.exterior.coords); walls = []
     for a, z in zip(c, c[1:]):
         L = math.dist(a, z)
@@ -1094,18 +1192,38 @@ def tower_doors(b, q, near):
         for d in (0, 1, -1, 2, -2, 3, -3, 4.5, -4.5, 6, -6):
             if not 1.7 <= x + d <= L - 1.7: continue
             at_ = a + v * (x + d); f = stairs_fit(q, at_, n)
-            if f and q.exterior.distance(Point(at_ + n * 1.5)) > 1.4 and all(math.dist(at_, t) > 9 for t in taken): taken.append(at_); out.append((at_, n, f)); return
+            if f and (avoid is None or avoid.is_empty or not avoid.contains(Point(at_ + n * 1.5))) and q.exterior.distance(Point(at_ + n * 1.5)) > 1.4 and all(math.dist(at_, t) > 9 for t in taken): taken.append(at_); out.append((at_, n, f)); return
     if not walls: return out
     for e in near:
         if any(math.dist((e.x, e.y), t) < 7 for t in taken): continue
         w = min(walls, key=lambda w: LineString([w[0], w[0] + w[1] * w[3]]).distance(e)); put(w, float((np.array([e.x, e.y]) - w[0]) @ w[1]))
-    for w in sorted(walls, key=lambda w: -w[3]):
+    for w in sorted(walls, key=lambda w: road_gap(w[0], w[0] + w[1] * w[3]) - w[3] * 0.2 if street else -w[3]):
         if out: break
         put(w, w[3] / 2)
     return out
 
+FLATS = ('apartments', 'residential', 'dormitory', 'yes', 'house', 'detached', 'semidetached_house', 'terrace', None)
+def entry(b, q, st, lv, ox, oy):
+    """Doors of a house by its outline. A house of flats gets a staircase behind them, any other house a closed door with a porch."""
+    if st in ('hall', 'garage'): return {}
+    pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]; nb = neighbours(b, q)
+    if st == 'tower' or st in ('public', 'shop') and lv >= 2 and b['t'].get('building') in FLATS:
+        ds = tower_doors(b, q, near_ent(q), nb, st != 'tower')
+        if ds or st == 'tower': return {'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in ds], 'level': HEIGHT[st]}
+    # one door: at an entrance of the map, or in the middle of the open wall nearest to a road
+    c = list(q.exterior.coords); best = None
+    for a, z in zip(c, c[1:]):
+        L = math.dist(a, z); v = (np.array(z) - a) / max(L, 1e-6); n = np.array([v[1], -v[0]]); m = np.array(a) + v * L / 2
+        if L < 2.6 or not nb.is_empty and nb.contains(Point(m + n * 1.2)): continue
+        e = [p for p in near_ent(q) if LineString([a, z]).distance(p) < 1.2]
+        if e: m = np.array(a) + v * min(max(float((np.array([e[0].x, e[0].y]) - a) @ v), 1.0), L - 1.0)
+        key = -1000 if e else road_gap(a, z) - min(L, 12) * 0.3
+        if best is None or key < best[0]: best = (key, m, n)
+    return {'porch_doors': [pt(best[1]) + [round(float(best[2][0]), 4), round(float(best[2][1]), 4)]]} if best else {}
+
 def style_of(b):
     t, p, lv, kind = b['t'], b['p'], b['lv'], b['t'].get('building')
+    if b.get('classic'): return 'classic', max(2, min(lv, 9))
     if MODERN:                                    # tall houses do not come here
         if kind in ('industrial', 'warehouse', 'hangar', 'manufacture', 'garages', 'garage'): return ('hall', 3) if p.area > 700 else ('garage', 1)
         if kind in ('supermarket', 'retail'): return 'shop', max(1, min(lv, 5))
@@ -1144,6 +1262,24 @@ def pitched(b, q, ox, oy):
     v = ((z[0] - a[0]) * k, (z[1] - a[1]) * k)
     return {'pitch': [round(o.x - v[0] - ox, 2), round(o.y - v[1] - oy, 2), round(o.x + v[0] - ox, 2), round(o.y + v[1] - oy, 2), round(min(max(D * (0.42 if gable else 0.34), 0.7), 4.0), 2), int(gable)]}
 HEIGHT = {'tower': 2.8, 'public': 3.3, 'hall': 3.5, 'shop': 4.0}
+CLASSIC = (4.6, 3.5)                              # an old house: the plinth with the floor of shops, one floor above
+def classic_parts(b, q, ox, oy):
+    """Walls against the neighbours are blind. The roof goes up from the other walls to a flat top, a mansard."""
+    nb = neighbours(b, q); pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]
+    blind = [[int(not nb.is_empty and LineString([a, z]).intersection(nb).length > 0.6 * math.dist(a, z)) for a, z in zip(r.coords, r.coords[1:])] for r in [q.exterior] + list(q.interiors)]
+    out = {'blind': blind, 'ground': CLASSIC[0], 'level': CLASSIC[1], 'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q), nb, True)]}
+    c = [np.array(v) for v in list(q.exterior.coords)[:-1]]; m = len(c); dirs = [(c[(i + 1) % m] - c[i]) / max(np.linalg.norm(c[(i + 1) % m] - c[i]), 1e-6) for i in range(m)]
+    if q.interiors or all(blind[0]): return out
+    for d in (2.4, 1.4):
+        # every open wall moves inwards by d, the new corners are where the moved walls cross
+        lines = [(c[i] + np.array([-v[1], v[0]]) * (0 if blind[0][i] else d), v) for i, v in enumerate(dirs)]; pts = []
+        for i in range(m):
+            (p1, v1), (p2, v2) = lines[i - 1], lines[i]; den = v1[0] * v2[1] - v1[1] * v2[0]
+            pts.append(p2 if abs(den) < 0.05 else p1 + v1 * (((p2 - p1)[0] * v2[1] - (p2 - p1)[1] * v2[0]) / den))
+        inner = Polygon(pts)
+        if inner.is_valid and inner.area > 0.3 * q.area and q.buffer(0.05).contains(inner) and all((pts[(i + 1) % m] - pts[i]) @ dirs[i] > 0.3 for i in range(m)):
+            return {**out, 'skirt': [pt(v) for v in pts], 'skirt_h': round(d * 1.05, 2), 'skirt_roof': [pt(v) for s in shapely.constrained_delaunay_triangles(inner).geoms for v in list(orient(s, 1.0).exterior.coords)[:3]]}
+    return out
 
 SOIL = (172, 150, 116, 255) if DESERT else (84, 98, 50, 255)      # the ground far away
 
@@ -1202,7 +1338,7 @@ def make_tile(key, snap=False):
     if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT, BAL = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT, BAL)]
     if not BAL.is_empty: CORE = unary_union([l.buffer(1.6) for l in lines])
     # what the roads are made of: asphalt wins where they meet
-    PV = {k: Polygon() for k in PAVES}; HOLES = ZONE = Polygon(); rough = [w for w in ws if w['pave'] and not (w['bridge'] and w['k'] == 'car')]; G = {'grid_size': 0.01}; flat_ = lambda g: shapely.MultiPolygon([p for p in polys(g) if p.area > .02])
+    PV = {k: Polygon() for k in PAVES}; HOLES = ZONE = SEAM = SLABS = Polygon(); rough = [w for w in ws if w['pave'] and not (w['bridge'] and w['k'] == 'car')]; G = {'grid_size': 0.01}; flat_ = lambda g: shapely.MultiPolygon([p for p in polys(g) if p.area > .02])
     if rough:
         road_ = flat_(shapely.set_precision(road, 0.01)); wide = tile.buffer(60); used = shapely.union_all([w['l'].intersection(wide).buffer(w['hw']) for w in ws if not w['pave'] and not w['bridge'] and (w['k'] == 'car' or w['t']['highway'] == 'track')], **G)
         for k in ('slabs', 'sett', 'gravel', 'soil'):
@@ -1221,10 +1357,19 @@ def make_tile(key, snap=False):
                 if z.intersects(big): zone.append(z); holes_ += rut_shapes(w, a, e)
         if zone: ZONE = flat_(shapely.intersection(shapely.union_all(zone, **G), PV['soil'], **G)); HOLES = flat_(shapely.intersection(shapely.union_all(holes_, **G), PV['soil'], **G)); PV['soil'] = flat_(shapely.difference(PV['soil'], HOLES, **G))
         road_ = flat_(shapely.difference(road_, shapely.union_all([*PV.values(), HOLES], **G), **G))
+        SLABS = PV['slabs']                       # with the grass in the joints and the broken corners: wheels feel the joints there too
+        if not PV['slabs'].is_empty:              # old slabs: wide joints with grass, broken corners, cracks
+            SEAM, chip = wear(rough, tile, G); SEAM, chip = flat_(SEAM), flat_(chip); SEAM = flat_(shapely.intersection(SEAM, PV['slabs'], **G)); chip = flat_(shapely.intersection(chip, PV['slabs'], **G))
+            PV['slabs'] = flat_(shapely.difference(PV['slabs'], flat_(shapely.union_all([SEAM, chip], **G)), **G)); PV['gravel'] = flat_(shapely.union_all([PV['gravel'], chip], **G))
     else: road_ = road
-    LOOSE = unary_union([PV['soil'], PV['gravel'], HOLES]); shapely.prepare(LOOSE)
+    PIT = Polygon()                               # potholes in old asphalt
+    if not MODERN:
+        pit, bite = broken(ws, tile, G); road_ = flat_(shapely.set_precision(road_, 0.01))
+        if not bite.is_empty: bite = flat_(shapely.intersection(flat_(bite), road_, **G)); road_ = flat_(shapely.difference(road_, bite, **G)); PV['soil'] = flat_(shapely.union_all([PV['soil'], bite], **G))
+        if not pit.is_empty: PIT = flat_(shapely.intersection(flat_(pit), road_, **G)); road_ = flat_(shapely.difference(road_, PIT, **G)); HOLES = flat_(shapely.union_all([HOLES, PIT], **G))
+    LOOSE = unary_union([PV['soil'], PV['gravel'], PV['slabs'], SEAM, HOLES]); shapely.prepare(LOOSE)      # banks of earth, not curbs
     rest_ = cut + ([MUDS] if TOWN else []) + ([BAL] if not BAL.is_empty else []); hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + rest_); inner = allb.buffer(-0.4)
-    layers = {'street': (road_.intersection(STREET), 0.0), 'yard': (road_.difference(STREET), 0.0), **{k: (g, 0.0) for k, g in PV.items()}, 'hole': (HOLES, 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'mud': (shapely.difference(MUDS, RUT, grid_size=0.01), CURB), 'rut': (RUT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
+    layers = {'street': (road_.intersection(STREET), 0.0), 'yard': (road_.difference(STREET), 0.0), **{k: (g, 0.0) for k, g in PV.items()}, 'seam': (SEAM, 0.0), 'hole': (HOLES, 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'mud': (shapely.difference(MUDS, RUT, grid_size=0.01), CURB), 'rut': (RUT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
     if not BAL.is_empty: layers['ballast'] = (BAL, bed_up)
     info['layers'] = []
     for name, (g, up) in layers.items():
@@ -1256,22 +1401,22 @@ def make_tile(key, snap=False):
             for q in p.interiors: dr.polygon([((x - ox + o) * r, (oy + TILE + o - y) * r) for x, y in q.coords], fill=hole)
     paint(dr, unary_union([road, wat]), 255, 0, 8, 0.25); cov = np.asarray(img, np.uint16).reshape(SUB + 1, 4, SUB + 1, 4).mean((1, 3))
     if cov.any(): pk.add('asphalt', cov.astype(np.uint8), 'u1')
-    if rough:                                     # what is under a wheel, see Tile.PAVE
+    if rough or not PV['soil'].is_empty or not PIT.is_empty:      # what is under a wheel, see Tile.PAVE
         im_ = np.zeros((SUB + 1, SUB + 1), np.uint8)
-        for v, g in ((1, unary_union([PV['soil'], HOLES])), (2, PV['gravel']), (3, PV['slabs']), (4, PV['sett']), (5, ZONE)):
+        for v, g in ((1, unary_union([PV['soil'], HOLES])), (2, PV['gravel']), (3, unary_union([PV['slabs'], SEAM])), (4, PV['sett']), (5, unary_union([ZONE, PIT]))):
             if g.is_empty: continue
             i_ = Image.new('L', (SUB + 1, SUB + 1), 0); paint(ImageDraw.Draw(i_), g, 1, 0, 2, 0); im_[np.asarray(i_) > 0] = v
         if im_.any(): pk.add('pave', im_, 'u1')
-        jo = []; shapely.prepare(PV['slabs'])
-        for w in rough if not PV['slabs'].is_empty else []:
+        jo = []; shapely.prepare(SLABS)
+        for w in rough if not SLABS.is_empty else []:
             if w['pave'] != 'slabs': continue
-            l = w['l']; step = 6.0 if w['t'].get('surface') == 'concrete' else 3.0
-            for s in np.arange(step / 2, l.length - .3, step):
-                a, b = np.array(l.interpolate(s - .2).coords[0]), np.array(l.interpolate(s + .2).coords[0]); m = (a + b) / 2
-                if not mine(*m) or not PV['slabs'].contains(Point(m)): continue
-                n = np.array([a[1] - b[1], b[0] - a[0]]); n /= max(np.linalg.norm(n), 1e-6); g = LineString([m - n * (w['hw'] + .7), m + n * (w['hw'] + .7)]).intersection(PV['slabs']); g = min(getattr(g, 'geoms', [g]), key=lambda q: q.distance(Point(m)))
+            for s, m, n, step in slab_joints(w):
+                if not mine(*m) or not SLABS.contains(Point(m)): continue
+                g = LineString([m - n * (w['hw'] + .7), m + n * (w['hw'] + .7)]).intersection(SLABS); g = min(getattr(g, 'geoms', [g]), key=lambda q: q.distance(Point(m)))
                 if g.geom_type == 'LineString': (x0, y0), (x1, y1) = g.coords[0], g.coords[-1]; jo.append((x0 - ox, float(hy(x0, y0)), oy - y0, x1 - ox, float(hy(x1, y1)), oy - y1))
         if jo: pk.add('joints', jo, '<f4')
+        ck = [(x0 - ox, float(hy(x0, y0)), oy - y0, x1 - ox, float(hy(x1, y1)), oy - y1) for q in cracks(rough) if q.intersects(tile) for g in polys_l(q.intersection(PV['slabs'])) for (x0, y0), (x1, y1) in zip(g.coords, g.coords[1:]) if mine((x0 + x1) / 2, (y0 + y1) / 2)]
+        if ck: pk.add('cracks', ck, '<f4')
     lines = [tracks[q]['l'] for q in ttree.query(tile.buffer(3)) if not tracks[q]['bridge']]
     if lines or near_wall((ox, oy, ox + TILE, oy + TILE)):
         a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); high = bump(X, Y)
@@ -1327,7 +1472,7 @@ def make_tile(key, snap=False):
         else:
             st, lv = style_of(b); roof = [[round(z, 2) for z in (x - ox, y - oy)] for s in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(s, 1.0).exterior.coords)[:3]]
             ys = [float(hy(*c)) for c in q.exterior.coords]
-            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **(pitched(b, q, ox, oy) if (TOWN or STYLE == 'world') and st == 'cottage' else {}), **({'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q))]} if st == 'tower' else {})}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
+            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **(pitched(b, q, ox, oy) if (TOWN or STYLE == 'world') and st == 'cottage' else {}), **(classic_parts(b, q, ox, oy) if st == 'classic' else entry(b, q, st, lv, ox, oy))}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
         far.append((q, by - 3, top, st, b['id']))
     if fix.get('monuments'): info['monuments'] = [{'kind': m['kind'], 'x': round(m['at'][0] - ox, 2), 'y': round(float(hy(*m['at'])) + CURB, 2), 'z': round(oy - m['at'][1], 2), 'turn': m['turn']} for m in fix['monuments'] if mine(*m['at'])]
     # fences
@@ -1484,8 +1629,9 @@ def make_tile(key, snap=False):
         for s in shapely.constrained_delaunay_triangles(q).geoms:
             s = list(orient(s, 1.0).exterior.coords)[:3]; tri([(x-ox, y1, oy-y) for x, y in (s[0], s[2], s[1])], top)
     g10 = 25; kinds = np.asarray(img)
-    loose_ = LOOSE.buffer(.1).intersection(tile)
-    rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.difference(loose_).intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.0), (104, 92, 70, 255)) for p in polys(loose_.buffer(-1).buffer(1))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))] + [(p.simplify(0.8), (92, 87, 82, 255)) for p in polys(BAL.intersection(tile).buffer(-0.6))]
+    paved_ = [(unary_union([PV['soil'], HOLES]), (104, 92, 70, 255)), (PV['gravel'], (118, 112, 100, 255)), (PV['slabs'], (112, 112, 108, 255)), (PV['sett'], (88, 80, 76, 255))]     # the navigator tells them by these colors
+    loose_ = unary_union([g for g, _ in paved_]).buffer(.1).intersection(tile)
+    rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.difference(loose_).intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.0), col) for g, col in paved_ for p in polys(g.buffer(.1).intersection(tile).buffer(-1).buffer(1))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))] + [(p.simplify(0.8), (92, 87, 82, 255)) for p in polys(BAL.intersection(tile).buffer(-0.6))]
     for i in range(0, TILE, g10):
         for j in range(0, TILE, g10):
             a, b = ox + i, oy + j; inw_ = wd.contains(Point(a + 12, b + 12)); col = (58, 74, 34, 255) if inw_ and not DESERT else SOIL

@@ -9,6 +9,9 @@ uniform vec3 water : source_color = vec3(0.13, 0.3, 0.46);
 uniform vec3 rail : source_color = vec3(0.42, 0.36, 0.34);
 uniform vec3 road : source_color = vec3(0.68, 0.72, 0.77);
 uniform vec3 track : source_color = vec3(0.6, 0.5, 0.36);
+uniform vec3 gravel : source_color = vec3(0.78, 0.74, 0.62);
+uniform vec3 slabs : source_color = vec3(0.95, 0.78, 0.3);
+uniform vec3 sett : source_color = vec3(0.7, 0.5, 0.44);
 uniform vec3 house : source_color = vec3(0.29, 0.32, 0.37);
 uniform vec3 deck : source_color = vec3(0.86, 0.84, 0.76);
 varying flat vec3 paint;
@@ -38,9 +41,9 @@ void vertex() {
 		// Roads have round corners at the sides of a tile. A little bigger, they close the gaps between tiles.
 		VERTEX.xz = (VERTEX.xz - vec2(100.0, -100.0)) * 1.01 + vec2(100.0, -100.0);
 		paint = road;
-	} else if (is(c, 104.0, 92.0, 70.0)) {      // soil and gravel
+	} else if (is(c, 104.0, 92.0, 70.0) || is(c, 118.0, 112.0, 100.0) || is(c, 112.0, 112.0, 108.0) || is(c, 88.0, 80.0, 76.0)) {      // soil, gravel, slabs, sett
 		level = 3.5;
-		paint = track;
+		paint = is(c, 118.0, 112.0, 100.0) ? gravel : is(c, 112.0, 112.0, 108.0) ? slabs : is(c, 88.0, 80.0, 76.0) ? sett : track;
 		VERTEX.xz = (VERTEX.xz - vec2(100.0, -100.0)) * 1.01 + vec2(100.0, -100.0);
 	} else if (is(c, 60.0, 60.0, 62.0) || is(c, 120.0, 120.0, 117.0)) {
 		level = 6.0;

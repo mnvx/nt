@@ -74,6 +74,10 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--lift"):
+			await _lift(yard, int(a.get_slice("=", 1)) if a.contains("=") else ENTRANCES.keys().find("c9"))
+			get_tree().quit()
+			return
 		if a.begins_with("--stairs"):
 			await _stairs(yard, int(a.get_slice("=", 1)) if a.contains("=") else 0)
 			get_tree().quit()
@@ -594,6 +598,87 @@ func _stairs(yard: Yard, number: int) -> void:
 	for i in 200:
 		await get_tree().physics_frame
 	print("stairs %s out: %s at z %.1f, y %.2f, door after leaving %.2f, visible %s" % [name, "OK" if ok else "ERROR", p.z, p.y, s.open, s.inside.visible])
+
+## Goes into the entrance, calls the lift, rides it to the last floor, goes out there, comes back and rides down.
+func _lift(yard: Yard, number: int) -> void:
+	var name: String = ENTRANCES.keys()[number]
+	var w := yard.walker
+	var s := _entrance(yard, name)
+	var side := -1.0 if s.flip else 1.0
+	print("lift %s: floors %d, shaft fits %s" % [name, s.levels, s.lift])
+	w.global_position = s.to_global(Vector3(0, 0.1, 2.0))
+	w.velocity = Vector3.ZERO
+	var go := func(x: float, z: float) -> bool:
+		var to := s.to_global(Vector3(x * side, 0, z))
+		var t := 0.0
+		_key(KEY_W, true)
+		while t < 10.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var d := to - w.global_position
+			d.y = 0.0
+			if d.length() < 0.2:
+				_key(KEY_W, false)
+				return true
+			w.rotation.y = atan2(-d.x, -d.z)
+		_key(KEY_W, false)
+		var at := s.to_local(w.global_position)
+		print("lift %s: stopped at (%.2f, %.2f, %.2f) on the way to (%.2f, %.2f)" % [name, at.x, at.y, at.z, x * side, z])
+		return false
+	var settle := func(seconds: float) -> void:
+		for i in int(seconds * Engine.physics_ticks_per_second):
+			await get_tree().physics_frame
+	while not s.is_ready():
+		await get_tree().physics_frame
+	await go.call(0.0, 0.8)
+	yard.use()
+	await settle.call(1.5)
+	var lift: Lift = null
+	for n in s.inside.get_children():
+		if n is Lift:
+			lift = n
+	if lift == null:
+		print("lift %s: ERROR no lift" % name)
+		return
+	var n := lift.floors.size()
+	var ok := true
+	for q: Array in [[0.0, -1.0], [0.0, -3.0], [0.0, -4.9], [Lift.X + 0.62, Stairs.BACK + 0.6]]:
+		ok = await go.call(q[0], q[1]) and ok
+	yard.use()                                   # the button: the cabin waits here, the doors open
+	await settle.call(2.0)
+	print("lift %s call: doors %.2f, cabin at %d" % [name, lift.open, lift.at])
+	ok = await go.call(Lift.X, Stairs.BACK + 0.3) and ok
+	ok = await go.call(Lift.X, Stairs.BACK - 1.0) and ok
+	var inside := lift._inside(w.global_position)
+	yard.use()
+	print("lift %s in the cabin: %s, panel %s" % [name, inside, lift._panel != null])
+	lift._close_panel()
+	lift.call_to(n - 1)
+	var t := 0.0
+	while (lift.goal >= 0 or lift.open < 1.0) and t < 60.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	var p := s.to_local(w.global_position)
+	print("lift %s up: %.1f s, cabin %.2f, walker %.2f, must be %.2f, %s" % [name, t, lift.y, p.y, lift.floors[n - 1], "OK" if absf(p.y - lift.floors[n - 1]) < 0.15 and lift._inside(w.global_position) else "ERROR"])
+	ok = await go.call(Lift.X, Stairs.BACK + 0.6) and ok
+	ok = await go.call(0.0, -4.9) and ok
+	p = s.to_local(w.global_position)
+	print("lift %s out on the last floor: %s, y %.2f" % [name, "OK" if ok and absf(p.y - lift.floors[n - 1]) < 0.15 else "ERROR", p.y])
+	await settle.call(7.0)
+	print("lift %s doors closed by themselves: %s" % [name, "OK" if lift.open < 0.01 else "ERROR %.2f" % lift.open])
+	ok = await go.call(Lift.X + 0.62, Stairs.BACK + 0.6)
+	yard.use()
+	await settle.call(2.0)
+	ok = await go.call(Lift.X, Stairs.BACK - 1.0) and ok
+	lift.call_to(0)
+	t = 0.0
+	while (lift.goal >= 0 or lift.open < 1.0) and t < 60.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	p = s.to_local(w.global_position)
+	print("lift %s down: %s, walker %.2f, must be %.2f" % [name, "OK" if ok and absf(p.y - lift.floors[0]) < 0.15 else "ERROR", p.y, lift.floors[0]])
+	ok = await go.call(Lift.X, Stairs.BACK + 0.6) and await go.call(0.0, -3.0)
+	print("lift %s out at the bottom: %s" % [name, "OK" if ok else "ERROR"])
 
 ## Pictures inside entrances. Name: place, view, look (or -1), time. The camera is in the axes of the door.
 func _rooms(yard: Yard, out: String, only: String) -> void:

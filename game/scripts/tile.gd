@@ -407,7 +407,7 @@ func _porch(body: StaticBody3D, t: Transform3D, wide: float, deep: float) -> voi
 				mask[z * 400 + x] = 1
 
 ## `room` is what proto/world.py found out: [mirrored, left wing, right wing]. Without it the staircase has all its size.
-func _door(t: Transform3D, number: int, ground: float, level: float, levels: int, face: float, picture := "", room: Array = [0, 1, 1]) -> void:
+func _door(t: Transform3D, number: int, ground: float, level: float, levels: int, face: float, picture := "", room: Array = [0, 1, 1, 1]) -> void:
 	var s := Stairs.new()
 	s.ground = ground
 	s.level = level
@@ -419,6 +419,7 @@ func _door(t: Transform3D, number: int, ground: float, level: float, levels: int
 	else:
 		s.flip = room[0] > 0.5
 		s.wings = Vector2(room[1], room[2]) * Stairs.WING
+		s.lift = room.size() > 3 and room[3] > 0.5          # maps made before the lifts have three numbers
 	s.setup(_mats, t, number)
 	parts.append(s)
 
@@ -480,6 +481,14 @@ func _street_things() -> void:
 				near_joints[c4] = PackedInt32Array()
 			if not near_joints[c4].has(i):
 				near_joints[c4].append(i)
+	var cracks := _vectors("cracks")
+	for i in range(0, cracks.size(), 2):
+		var a := cracks[i]
+		var z := cracks[i + 1]
+		a.y = base_y(a.x, a.z + SIZE) + 0.021
+		z.y = base_y(z.x, z.z + SIZE) + 0.021
+		var side := (z - a).normalized().cross(Vector3.UP) * 0.011
+		b.quad("joint", a - side, a + side, z + side, z - side)
 	var d := _vectors("dashes")
 	for i in range(0, d.size(), 2):
 		var up := Vector3.UP * 0.045

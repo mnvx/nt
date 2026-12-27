@@ -63,6 +63,7 @@ var _k := 1.0                     # width scale of the bays
 var _smooth := false              # no joints between panels
 var _paint := Color.WHITE         # of the walls
 var _holes: Array[Array] = []     # doors: the middle of the threshold and the direction out. Walls leave a hole there
+var _closed: Array[Array] = []    # doors without a staircase behind them: the wall has no window there, but no hole
 
 ## How many entrances a long house has.
 static func sections_of(kit_name: String, length: float) -> int:
@@ -100,6 +101,12 @@ static func outline_door(d: Dictionary, i: int) -> Array:
 			return [Transform3D(turn, o + Vector3.UP * 0.3), d["ground"] - 0.3, 0.2, levels, ""]
 		"look":
 			return [Transform3D(turn, o + Vector3.UP * 0.3), d["ground"] - 0.3, 0.2, int(d["levels"]), ""]
+		"classic":
+			return [Transform3D(turn, o + Vector3.UP * 0.3), d["ground"] - 0.3, 0.2, int(d["levels"]) - 1, ""]
+		"public":
+			return [Transform3D(turn, o + Vector3.UP * 0.3), 0.3, 0.2, int(d["levels"]), ""]
+		"shop":
+			return [Transform3D(turn, o + Vector3.UP * 0.3), 3.7, 0.2, int(d["levels"]) - 1, ""]
 	return [Transform3D(turn, o + Vector3.UP * 0.3), PLINTH - 0.3, 0.2, int(d["levels"]), ""]
 
 ## The entrances of 22 k1 have paintings in the order of the walls.
@@ -451,6 +458,9 @@ func _outline(d: Dictionary) -> void:
 	if d["style"] == "series":
 		_series(d)
 		return
+	if d["style"] == "classic":
+		_classic(d)
+		return
 	var style: String = d["style"]
 	var levels := int(d["levels"])
 	var y0: float = d["y"]
@@ -492,7 +502,14 @@ func _outline(d: Dictionary) -> void:
 	var top := y0 + plinth + levels * _h
 	_find_doors(d)
 	for q: Array in d.get("doors", []):
-		_look_door("tower", Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
+		if World.style == "soviet":
+			_look_door("tower", Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
+		else:
+			_modern_door(Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
+	for q: Array in d.get("porch_doors", []):
+		var at := Vector3(q[0], y0 + plinth, -q[1])
+		_closed.append([at, Vector3(q[2], 0, -q[3])])
+		_porch_door(at, Vector3(q[2], 0, -q[3]), plinth, style == "cottage" or style == "small", int(d["id"]))
 	for ring: Array in d["rings"]:
 		for i in ring.size():
 			var a := Vector3(ring[i][0], 0, -ring[i][1])
@@ -573,7 +590,7 @@ func _find_doors(d: Dictionary) -> void:
 
 ## Is there a door in this piece of the wall?
 func _door_in(p: Vector3, n: Vector3, w: float) -> bool:
-	for q: Array in _holes:
+	for q: Array in _holes + _closed:
 		var x: float = (q[0] - p).dot(Vector3.UP.cross(n))
 		if n.dot(q[1]) > 0.99 and absf((q[0] - p).dot(n)) < 0.6 and x > -1.5 and x < w + 1.5:
 			return true
@@ -1396,3 +1413,242 @@ func _shop_wall(p: Vector3, n: Vector3, length: float, kind: String, low: float)
 			_b.tube("post", foot, foot + Vector3.UP * 0.95, 0.025, 0.025, 6)
 	for y: float in [0.45, 0.7, 0.95]:
 		_b.tube("post", p + u * PORCH.x + n * 2.12 + Vector3.UP * (1.5 + y), p + u * PORCH.y + n * 2.12 + Vector3.UP * (1.5 + y), 0.025, 0.025, 6)
+
+# --- Old European houses: Belgrade, Vienna, Budapest -----------------------
+
+const CLASSIC := [Color(0.86, 0.8, 0.66), Color(0.84, 0.7, 0.5), Color(0.76, 0.75, 0.72), Color(0.9, 0.84, 0.64), Color(0.84, 0.68, 0.6), Color(0.74, 0.77, 0.7), Color(0.9, 0.88, 0.84), Color(0.8, 0.72, 0.68)]
+const CLASSIC_ROOF := [Color(0.42, 0.24, 0.18), Color(0.36, 0.37, 0.38), Color(0.48, 0.28, 0.2), Color(0.28, 0.3, 0.31)]
+
+## A house of a hundred years: a plinth, shops or rusticated walls below, a cornice over them, windows in frames,
+## hoods and pediments on the first floor with a balcony in the middle, a big cornice and a mansard roof.
+## The walls against the neighbours are blind, the walls to the yard are plain.
+func _classic(d: Dictionary) -> void:
+	var id := int(d["id"])
+	var y0: float = d["y"]
+	var low: float = d["low"] - 1.0
+	var ground: float = d["ground"]
+	var level: float = d["level"]
+	var upper := int(d["levels"]) - 1
+	var top := y0 + ground + upper * level
+	var shops := id % 5 < 3
+	var hood := id / 3 % 3                   # 0: flat hoods, 1: pediments, 2: both in turn
+	var blind: Array = d.get("blind", [])
+	_wall = "granite"
+	_paint = CLASSIC[id % CLASSIC.size()]
+	var trim := _paint.lerp(Color(0.95, 0.94, 0.9), 0.55)
+	_find_doors(d)
+	for q: Array in d.get("doors", []):
+		_classic_door(Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]), trim)
+	for r in d["rings"].size():
+		var ring: Array = d["rings"][r]
+		for i in ring.size():
+			var a := Vector3(ring[i][0], 0, -ring[i][1])
+			var c: Array = ring[(i + 1) % ring.size()]
+			var length := a.distance_to(Vector3(c[0], 0, -c[1]))
+			if length < 0.05:
+				continue
+			var u := (Vector3(c[0], 0, -c[1]) - a) / length
+			var n := u.cross(Vector3.UP)
+			var at := func(y: float) -> Vector3: return a + Vector3.UP * y
+			if r < blind.size() and i < blind[r].size() and blind[r][i] == 1:
+				_face(_wall, at.call(low), n, 0, 0, length, top + 0.9 - low, 0, _paint * 0.88)
+				continue
+			var street: bool = r == 0
+			_face("plinth", at.call(low), n, 0, 0, length, y0 + 0.4 - low, 0.04)
+			var count := maxi(1, roundi(length / 3.3))
+			var w := length / count
+			_h = ground - 0.4
+			for k in count:
+				var p: Vector3 = at.call(y0 + 0.4) + u * w * k
+				if w < 2.0 or _door_in(p, n, w):
+					_rusticated(p, n, w)
+				elif street and shops:
+					_classic_shop(p, n, w)
+				else:
+					_window(p, n, w, 1.2, 2.0, _tint(), 1.1)
+			_slab("granite", at.call(y0 + ground - 0.15) + u * length / 2 + n * 0.12, n, Vector3(length, 0.3, 0.24), trim)
+			_h = level
+			for f in upper:
+				var y := y0 + ground + f * level
+				for k in count:
+					var p: Vector3 = at.call(y) + u * w * k
+					if w < 1.9:
+						_face(_wall, p, n, 0, 0, w, _h, 0, _tint())
+					else:
+						_classic_window(p, n, w, f, upper, k, count, street, hood, trim)
+				if street and f > 0:
+					_slab("granite", at.call(y + 0.8) + u * length / 2 + n * 0.04, n, Vector3(length, 0.12, 0.08), trim)
+			if street and length > 6.0 and upper > 0:
+				for x: float in [0.35, length - 0.35]:
+					_slab("granite", at.call(y0 + ground + upper * level / 2) + u * x + n * 0.05, n, Vector3(0.6, upper * level, 0.1), trim)
+			# The frieze and the cornice.
+			_face(_wall, at.call(top), n, 0, 0, length, 0.9, 0, _paint)
+			_slab("granite", at.call(top + 0.45) + u * length / 2 + n * 0.1, n, Vector3(length, 0.14, 0.2), trim)
+			_slab("granite", at.call(top + 0.75) + u * length / 2 + n * 0.28, n, Vector3(length + 0.6, 0.3, 0.56), trim)
+	var crown := top + 0.9
+	var col: Color = CLASSIC_ROOF[id / 7 % CLASSIC_ROOF.size()]
+	if not d.has("skirt"):
+		var roof: Array = d["roof"]
+		for i in range(0, roof.size(), 3):
+			_b.tri("roof", Vector3(roof[i][0], crown, -roof[i][1]), Vector3(roof[i + 1][0], crown, -roof[i + 1][1]), Vector3(roof[i + 2][0], crown, -roof[i + 2][1]))
+		return
+	# The mansard: slopes from the open walls, the blind ones go straight up.
+	var outer: Array = d["rings"][0]
+	var inner: Array = d["skirt"]
+	var hi: float = crown + d["skirt_h"]
+	for i in outer.size():
+		var j := (i + 1) % outer.size()
+		var a := Vector3(outer[i][0], crown, -outer[i][1])
+		var e := Vector3(outer[j][0], crown, -outer[j][1])
+		var ia := Vector3(inner[i][0], hi, -inner[i][1])
+		var ie := Vector3(inner[j][0], hi, -inner[j][1])
+		var dead: bool = blind.size() > 0 and blind[0][i] == 1
+		_b.quad(_wall if dead else "ribbed", a, e, ie, ia, _paint * 0.88 if dead else col * _rng.randf_range(0.9, 1.0))
+		_b.quad(_wall if dead else "ribbed", e, a, ia, ie, col * 0.4)
+		if not dead and i % 2 == 0 and a.distance_to(e) > 4.0 and upper > 1:
+			_dormer((a + e) / 2, (ia + ie) / 2, col, trim)
+	var flat: Array = d["skirt_roof"]
+	for i in range(0, flat.size(), 3):
+		_b.tri("ribbed", Vector3(flat[i][0], hi, -flat[i][1]), Vector3(flat[i + 1][0], hi, -flat[i + 1][1]), Vector3(flat[i + 2][0], hi, -flat[i + 2][1]), col * 0.85)
+
+## A window of an upper floor. On the street it has a frame and a sill, on the first floor a hood or a pediment.
+func _classic_window(p: Vector3, n: Vector3, w: float, f: int, upper: int, k: int, count: int, street: bool, hood: int, trim: Color) -> void:
+	var balcony := street and f == 0 and count >= 3 and (k == count / 2 or count >= 7 and (k == 1 or k == count - 2))
+	var ww := 1.25
+	var lo := 0.1 if balcony else 0.95
+	var wh := 2.75 if balcony else 2.0 if f < 2 else 1.75
+	_window(p, n, w, ww, wh, _tint(), lo)
+	if not street:
+		return
+	var u := Vector3.UP.cross(n)
+	var c := p + u * w / 2
+	var t := 0.14
+	if not balcony:
+		_slab("granite", c + Vector3.UP * (lo - 0.06) + n * 0.1, n, Vector3(ww + 0.4, 0.12, 0.2), trim)
+	for x: float in [-1.0, 1.0]:
+		_slab("granite", c + u * x * (ww + t) / 2 + Vector3.UP * (lo + wh / 2) + n * 0.04, n, Vector3(t, wh, 0.08), trim)
+	_slab("granite", c + Vector3.UP * (lo + wh + t / 2) + n * 0.04, n, Vector3(ww + 2 * t, t, 0.08), trim)
+	if balcony:
+		_classic_balcony(c, n, ww, trim)
+	if f == 0 and (hood == 1 or hood == 2 and k % 2 == 1):
+		_pediment(c + Vector3.UP * (lo + wh + 0.22), n, ww + 0.5, trim)
+	elif f == 0 or f < upper - 1:
+		_slab("granite", c + Vector3.UP * (lo + wh + 0.3) + n * 0.12, n, Vector3(ww + 0.5, 0.12, 0.24), trim)
+
+## A triangle over a window: the bottom middle, the direction out, the width.
+func _pediment(o: Vector3, n: Vector3, w: float, trim: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	var rise := 0.42
+	_slab("granite", o + n * 0.12, n, Vector3(w, 0.1, 0.24), trim)
+	_b.tri("granite", o - u * w / 2 + n * 0.2, o + u * w / 2 + n * 0.2, o + Vector3.UP * rise + n * 0.2, trim * 0.95)
+	var tilt := atan2(rise, w / 2)
+	var turn := Basis(u, Vector3.UP, n)
+	for s: float in [-1.0, 1.0]:
+		var mid := o + u * s * w / 4 + Vector3.UP * rise / 2 + n * 0.12
+		_b.box("granite", mid + Vector3.UP * 0.05, Vector3(w / 2 / cos(tilt) + 0.12, 0.1, 0.24), trim, Basis(n, -s * tilt) * turn)
+
+## A stone balcony with balusters on two brackets: the middle of the window, the direction out, the width of the window.
+func _classic_balcony(c: Vector3, n: Vector3, ww: float, trim: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	var wide := ww + 1.2
+	var deep := 0.85
+	var o := c + n * deep / 2
+	_slab("granite", o + Vector3.UP * 0.02, n, Vector3(wide, 0.18, deep), trim)
+	for x: float in [-1.0, 1.0]:
+		_slab("granite", c + u * x * wide * 0.36 + n * 0.3 - Vector3.UP * 0.3, n, Vector3(0.18, 0.45, 0.5), trim)
+	_slab("granite", o + n * (deep / 2 - 0.08) + Vector3.UP * 1.0, n, Vector3(wide, 0.1, 0.16), trim)
+	for x: float in [-1.0, 1.0]:
+		_slab("granite", o + u * x * (wide / 2 - 0.08) + Vector3.UP * 1.0, n, Vector3(0.16, 0.1, deep), trim)
+	var posts := int(wide / 0.22)
+	for q in posts + 1:
+		_slab("granite", o + n * (deep / 2 - 0.08) + u * (q * wide / posts - wide / 2) + Vector3.UP * 0.55, n, Vector3(0.07, 0.8, 0.07), trim)
+	for q in 3:
+		for x: float in [-1.0, 1.0]:
+			_slab("granite", o + u * x * (wide / 2 - 0.08) + n * (q / 2.0 - 0.5) * (deep - 0.2) + Vector3.UP * 0.55, n, Vector3(0.07, 0.8, 0.07), trim)
+
+## The ground floor of a street: a shop window with a sign band between two rusticated piers.
+func _classic_shop(p: Vector3, n: Vector3, w: float) -> void:
+	var a := 0.4
+	var b := w - 0.4
+	var hi := minf(3.3, _h - 0.5)
+	_rusticated(p, n, a)
+	_rusticated(p + Vector3.UP.cross(n) * b, n, w - b)
+	_face(_wall, p, n, a, 0, b, 0.45, 0, _paint * 0.9)
+	_face(_wall, p, n, a, hi, b, _h, 0, _tint())
+	_glazing(p, n, a, 0.45, b, hi, -0.15, 2)
+	var sign: Color = [Color(0.16, 0.2, 0.18), Color(0.35, 0.12, 0.1), Color(0.12, 0.14, 0.2), Color(0.85, 0.83, 0.78)][_rng.randi() % 4]
+	_face("granite", p, n, a + 0.1, hi + 0.12, b - 0.1, hi + 0.55, 0.03, sign)
+
+## Plaster with deep horizontal grooves.
+func _rusticated(p: Vector3, n: Vector3, w: float) -> void:
+	_face(_wall, p, n, 0, 0, w, _h, 0, _paint * 0.95)
+	var y := 0.5
+	while y < _h - 0.2:
+		_face("joint", p, n, 0, y, w, y + 0.035, 0.005)
+		y += 0.5
+
+## The entrance: stone jambs, a cornice over the door and a step.
+func _classic_door(p: Vector3, n: Vector3, trim: Color) -> void:
+	var u := Vector3.UP.cross(n)
+	var h := Stairs.DOOR.y + 0.3
+	for x: float in [-1.0, 1.0]:
+		_slab("granite", p + u * x * (Stairs.DOOR.x / 2 + 0.2) + Vector3.UP * h / 2 + n * 0.08, n, Vector3(0.36, h, 0.16), trim)
+	_slab("granite", p + Vector3.UP * (h + 0.2) + n * 0.14, n, Vector3(Stairs.DOOR.x + 1.1, 0.24, 0.3), trim)
+	_slab("granite", p + Vector3.UP * (h + 0.45) + n * 0.06, n, Vector3(Stairs.DOOR.x + 0.6, 0.3, 0.12), trim * 0.92)
+	_slab("plinth", p + Vector3.UP * 0.12 + n * 0.45, n, Vector3(Stairs.DOOR.x + 1.0, 0.24, 0.9))
+
+## A window in the mansard: the bottom of its slope, the top of it.
+func _dormer(a: Vector3, e: Vector3, col: Color, trim: Color) -> void:
+	var out := Vector3(a.x - e.x, 0, a.z - e.z)
+	var run := out.length()
+	if run < 0.5:
+		return
+	var n := out / run
+	var o := a.lerp(e, 0.35)
+	var turn := Basis(Vector3.UP.cross(n), Vector3.UP, n)
+	_b.box("granite", o + Vector3.UP * 0.75 - n * 0.4, Vector3(1.3, 1.5, 0.8), trim, turn)
+	_face("glass", o - n * 0.0 + Vector3.UP.cross(n) * -0.4, n, 0, 0.25, 0.8, 1.3, 0.01, Color(0.75, 0.75, 0.75))
+	_b.box("ribbed", o + Vector3.UP * 1.58 - n * 0.4, Vector3(1.5, 0.12, 1.0), col, turn)
+
+## The entrance of a house of flats in a modern city: a frame of dark metal, a glass panel over the door, a thin canopy.
+func _modern_door(p: Vector3, n: Vector3) -> void:
+	var u := Vector3.UP.cross(n)
+	var h := Stairs.DOOR.y + 0.3
+	for x: float in [-1.0, 1.0]:
+		_slab("dark", p + u * x * (Stairs.DOOR.x / 2 + 0.06) + Vector3.UP * (h + 0.35) / 2 + n * 0.05, n, Vector3(0.12, h + 0.35, 0.1))
+	_face("glass", p, n, -Stairs.DOOR.x / 2, h, Stairs.DOOR.x / 2, h + 0.6, 0.02, Color(0.6, 0.6, 0.6))
+	_slab("dark", p + Vector3.UP * (h + 0.65) + n * 0.05, n, Vector3(Stairs.DOOR.x + 0.24, 0.1, 0.1))
+	_slab("metal", p + Vector3.UP * (h + 0.8) + n * 0.7, n, Vector3(Stairs.DOOR.x + 1.6, 0.1, 1.4))
+	_slab("lamp", p + Vector3.UP * (h + 0.73) + n * 0.7, n, Vector3(0.4, 0.04, 0.12))
+	_slab("plinth", p + Vector3.UP * 0.12 + n * 0.5, n, Vector3(Stairs.DOOR.x + 1.2, 0.24, 1.0))
+
+## A door that does not open yet: a private house gets wood, steps up to the floor and a small roof over them,
+## a shop or a school gets glass. p: the middle of the threshold at the floor of the house.
+func _porch_door(p: Vector3, n: Vector3, rise: float, private: bool, id: int) -> void:
+	var u := Vector3.UP.cross(n)
+	var w := 1.0 if private else 1.8
+	var h := 2.1 if private else 2.4
+	var wood: Color = [Color(0.36, 0.22, 0.14), Color(0.5, 0.33, 0.2), Color(0.24, 0.17, 0.13), Color(0.85, 0.85, 0.82), Color(0.3, 0.36, 0.3)][id % 5]
+	_face("joint", p, n, -w / 2 - 0.08, 0, w / 2 + 0.08, h + 0.08, 0.01)
+	if private:
+		_face("granite", p, n, -w / 2, 0, w / 2, h, 0.03, wood)
+		_face("granite", p, n, -w / 2 + 0.12, 0.25, w / 2 - 0.12, 0.95, 0.045, wood * 0.85)
+		_face("granite", p, n, -w / 2 + 0.12, 1.1, w / 2 - 0.12, h - 0.15, 0.045, wood * 0.85)
+		_slab("metal", p + u * (w / 2 - 0.15) + Vector3.UP * 1.0 + n * 0.07, n, Vector3(0.14, 0.04, 0.05))
+	else:
+		_face("glass", p, n, -w / 2, 0, w / 2, h, 0.03, Color(0.7, 0.7, 0.7))
+		_face("frame", p, n, -0.03, 0, 0.03, h, 0.04)
+		for x: float in [-1.0, 1.0]:
+			_face("frame", p, n, x * w / 2 - 0.05, 0, x * w / 2 + 0.05, h, 0.04)
+		_face("frame", p, n, -w / 2, h - 0.06, w / 2, h, 0.04)
+	# A landing at the threshold, steps down from it to the ground.
+	var ground := p.y - rise
+	var risers := clampi(roundi(rise / 0.17), 1, 6)
+	_slab("plinth", Vector3(p.x, (ground - 0.1 + p.y) / 2, p.z) + n * 0.3, n, Vector3(w + 0.8, p.y - ground + 0.1, 0.6))
+	for k in range(1, risers):
+		var top := ground + rise * (risers - k) / risers
+		_slab("plinth", Vector3(p.x, (ground - 0.1 + top) / 2, p.z) + n * (0.6 + (k - 0.5) * 0.3), n, Vector3(w + 0.8, top - ground + 0.1, 0.3))
+	if private:
+		_slab("ribbed", p + Vector3.UP * (h + 0.35) + n * 0.55, n, Vector3(w + 0.9, 0.08, 1.1), Color(0.45, 0.3, 0.24))
+	else:
+		_slab("metal", p + Vector3.UP * (h + 0.3) + n * 0.6, n, Vector3(w + 1.2, 0.12, 1.2))

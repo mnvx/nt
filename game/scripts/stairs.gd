@@ -60,6 +60,7 @@ var wings := Vector2(WING, WING)
 var picture := ""                      # the door is a part of this painting
 var face := 0.1                        # how far the front side of the door stands from the wall
 var shut_for_good := false             # there is no room for a staircase behind this door
+var lift := false                      # a shaft fits behind the landings: the left lift works
 
 var open := 0.0
 var want := 0.0
@@ -197,7 +198,7 @@ func holds(p: Vector3) -> bool:
 	var q := to_local(p)
 	if flip:
 		q.x = -q.x
-	return q.z < 0.0 and q.z > BACK - 0.3 and q.x > X0 - WING - 0.3 and q.x < X1 + WING + 0.3 and q.y > -1.0 and q.y < ground + level * levels + 1.0
+	return q.z < 0.0 and q.z > BACK - (2.1 if _working() else 0.3) and q.x > X0 - WING - 0.3 and q.x < X1 + WING + 0.3 and q.y > -1.0 and q.y < ground + level * levels + 1.0
 
 func _physics_process(delta: float) -> void:
 	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
@@ -284,6 +285,13 @@ func _make() -> void:
 			t.visibility_range_end = 14.0
 			out.append(t)
 	_solids(out, side)
+	if _working():
+		var names := PackedStringArray()
+		for i in n:
+			names.append(str(i + (1 if ground < 2.0 else 0)) if ground < 2.0 or i > 0 else ("1" if World.style == "soviet" else "P"))
+		var l := Lift.new()
+		l.setup(_mats, _f, names, flip)
+		out.append(l)
 	# The sky must not light the staircase: this box has its own even light and its own reflections.
 	var tall := _f[n - 1] + TALL
 	var probe := ReflectionProbe.new()
@@ -301,6 +309,10 @@ func _make() -> void:
 	out.append(probe)
 	out.reverse()                                # the floors near the door come first, parts are taken from the end
 	_made = out
+
+## The left lift of the landing takes people: the house is high and a shaft fits behind the wall.
+func _working() -> bool:
+	return lift and levels > 5
 
 func _heights() -> void:
 	_f = PackedFloat32Array()
@@ -362,7 +374,18 @@ func _solids(out: Array[Node], side: float) -> void:
 		put.call(walls, Vector3(xl, 0, H), Vector3(X0 - cut, tall, H + 0.2))
 	if wings.y > 0.0:
 		put.call(walls, Vector3(X1 + cut, 0, H), Vector3(xr, tall, H + 0.2))
-	put.call(walls, Vector3(xl, 0, BACK - 0.2), Vector3(xr, tall, BACK))
+	if _working():
+		# The opening of the lift on every floor.
+		var a := Lift.X - Lift.WIDE / 2
+		var e := Lift.X + Lift.WIDE / 2
+		put.call(walls, Vector3(xl, 0, BACK - 0.2), Vector3(a, tall, BACK))
+		put.call(walls, Vector3(e, 0, BACK - 0.2), Vector3(xr, tall, BACK))
+		if _f[0] > 0.0:
+			put.call(walls, Vector3(a, 0, BACK - 0.2), Vector3(e, _f[0], BACK))
+		for i in n:
+			put.call(walls, Vector3(a, _f[i] + Lift.HIGH, BACK - 0.2), Vector3(e, _f[i + 1] if i < n - 1 else tall, BACK))
+	else:
+		put.call(walls, Vector3(xl, 0, BACK - 0.2), Vector3(xr, tall, BACK))
 	put.call(walls, Vector3(X0, 0, FRONT), Vector3(-DOOR.x / 2, 2.2, FRONT + 0.3))
 	put.call(walls, Vector3(DOOR.x / 2, 0, FRONT), Vector3(X1, 2.2, FRONT + 0.3))
 	put.call(walls, Vector3(X0, 2.15, FRONT), Vector3(X1, tall, FRONT + 0.3))
@@ -537,6 +560,17 @@ func _lift(x: float) -> void:
 	_b.box("metal", at + Vector3(0.62, 1.15, 0.015), Vector3(0.09, 0.2, 0.03), Color(1.6, 1.6, 1.6))
 	_b.box("shine", at + Vector3(0.62, 1.15, 0.032), Vector3(0.025, 0.025, 0.01), Color(1, 0.35, 0.2))
 
+## The frame of the working lift around its opening, with the call button. Its doors move, Lift makes them.
+func _lift_frame(x: float) -> void:
+	var at := Vector3(x, 0, BACK)
+	var w := Lift.WIDE
+	for s: float in [-1.0, 1.0]:
+		_b.box("metal", at + Vector3(s * (w / 2 + 0.04), Lift.HIGH / 2 + 0.04, 0.02), Vector3(0.08, Lift.HIGH + 0.08, 0.05), Color(1.1, 1.1, 1.1))
+	_b.box("metal", at + Vector3(0, Lift.HIGH + 0.04, 0.02), Vector3(w + 0.16, 0.08, 0.05), Color(1.1, 1.1, 1.1))
+	_b.box("metal", at + Vector3(0.62, 1.15, 0.015), Vector3(0.09, 0.2, 0.03), Color(1.6, 1.6, 1.6))
+	_b.box("shine", at + Vector3(0.62, 1.15, 0.032), Vector3(0.025, 0.025, 0.01), Color(1, 0.35, 0.2))
+	_b.box("plain", at + Vector3(0, Lift.HIGH + 0.22, 0.01), Vector3(0.22, 0.16, 0.02), Color(0.08, 0.08, 0.08))
+
 ## A plant in a pot: long leaves, or a stem with small leaves.
 func _plant(o: Vector3, r: RandomNumberGenerator) -> void:
 	var clay: Color = [Color(0.42, 0.19, 0.13), Color(0.8, 0.79, 0.75), Color(0.5, 0.26, 0.16)][r.randi() % 3]
@@ -640,7 +674,19 @@ func _floor_mesh(i: int) -> ArrayMesh:
 	_flat("whitewash", xl, xr, BACK, H, under, Vector3.DOWN, WHITE)
 	_wall_z(xl, Vector3.RIGHT, BACK, H, 0, 0, under, under, base)
 	_wall_z(xr, Vector3.LEFT, BACK, H, 0, 0, under, under, base)
-	_wall_x(BACK, Vector3.BACK, xl, xr, 0, under, base)
+	if _working():
+		var a := Lift.X - Lift.WIDE / 2
+		var e := Lift.X + Lift.WIDE / 2
+		_wall_x(BACK, Vector3.BACK, xl, a, 0, under, base)
+		_wall_x(BACK, Vector3.BACK, e, xr, 0, under, base)
+		_q("whitewash", [Vector3(a, Lift.HIGH, BACK), Vector3(e, Lift.HIGH, BACK), Vector3(e, under, BACK), Vector3(a, under, BACK)], Vector3.BACK, WHITE)
+		_q("plain", [Vector3(a, 0, BACK), Vector3(a, 0, BACK - 0.24), Vector3(e, 0, BACK - 0.24), Vector3(e, 0, BACK)], Vector3.UP, Color(0.5, 0.5, 0.5))      # the sill
+		for x: float in [a, e]:      # the sides of the opening in the wall
+			var n := Vector3.RIGHT if x == a else Vector3.LEFT
+			_q("whitewash", [Vector3(x, 0, BACK), Vector3(x, 0, BACK - 0.2), Vector3(x, Lift.HIGH, BACK - 0.2), Vector3(x, Lift.HIGH, BACK)] if x == e else [Vector3(x, 0, BACK - 0.2), Vector3(x, 0, BACK), Vector3(x, Lift.HIGH, BACK), Vector3(x, Lift.HIGH, BACK - 0.2)], n, WHITE)
+		_q("whitewash", [Vector3(a, Lift.HIGH, BACK - 0.2), Vector3(e, Lift.HIGH, BACK - 0.2), Vector3(e, Lift.HIGH, BACK), Vector3(a, Lift.HIGH, BACK)], Vector3.DOWN, WHITE)
+	else:
+		_wall_x(BACK, Vector3.BACK, xl, xr, 0, under, base)
 	_wall_x(H, Vector3.FORWARD, xl, X0, 0, under, base)
 	_wall_x(H, Vector3.FORWARD, X1, xr, 0, under, base)
 	_doors(xl, xr, r)
@@ -723,7 +769,10 @@ func _doors(xl: float, xr: float, r: RandomNumberGenerator) -> void:
 	_flat_door(Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(xr, 0, -5.5)), r)
 	var red := Color(0.3, 0.05, 0.05)
 	if levels > 5:
-		_lift(0.1)
+		if _working():
+			_lift_frame(Lift.X)
+		else:
+			_lift(0.1)
 		_lift(1.6)
 		if wings.x > 0.0:
 			_flat_door(Transform3D(Basis.IDENTITY, Vector3(xl + 0.65, 0, BACK)), r)

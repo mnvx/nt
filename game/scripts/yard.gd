@@ -69,7 +69,8 @@ func _ground_materials() -> void:
 		"soil": ["grass_ground", 3.0, Color(0.19, 0.14, 0.09), 0.85, 1.0],
 		"hole": ["clean_asphalt", 1.1, Color(0.06, 0.043, 0.028), 0.9, 1.0],
 		"gravel": ["clean_asphalt", 0.8, Color(0.27, 0.25, 0.22), 0.85, 1.0],
-		"slabs": ["concrete_floor_01", 3.0, Color(0.33, 0.325, 0.31), 0.8, 1.0],
+		"slabs": ["concrete_floor_01", 3.0, Color(0.36, 0.35, 0.33), 0.8, 1.0],
+		"seam": ["grass_ground", 1.2, Color(0.1, 0.11, 0.05), 0.7, 1.0],
 		"sett": ["sett", 1.3, Color(0.17, 0.165, 0.16), 0.85, 1.0],
 		"foot": ["asphalt_02", 3.0, Color(0.115, 0.113, 0.11), 0.7, 1.0],
 		"play": ["clean_asphalt", 2.0, Color(0.33, 0.1, 0.06), 0.9, 1.0],
@@ -97,11 +98,11 @@ func _ground_materials() -> void:
 		m.set_shader_parameter("tone", Vector3(look[2].r, look[2].g, look[2].b))
 		m.set_shader_parameter("tone_mix", look[3])
 		m.set_shader_parameter("bright", look[4])
-		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud", "ballast", "soil", "gravel", "slabs", "sett"] else 0.55)
+		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud", "ballast", "soil", "gravel", "slabs", "sett", "seam"] else 0.55)
 		m.set_shader_parameter("is_grass", (1.0 if World.style != "desert" else 0.35) if layer == "grass" else 0.0)
 		m.set_shader_parameter("wet", {"rut": 1.0, "hole": 0.0 if World.style == "desert" else 1.0, "mud": 0.35}.get(layer, 0.0))
 		m.set_shader_parameter("far_mix", 0.0 if layer == "sett" else 0.4)
-		m.set_shader_parameter("patched", 1.0 if layer in ["street", "yard"] else 0.0)
+		m.set_shader_parameter("patched", 1.0 if layer in ["street", "yard", "slabs"] else 0.0)
 		mats["ground_" + layer] = m
 	mats["ground_water"] = _mat(Color(0.05, 0.09, 0.1), 0.06, 0.2)
 	mats["ground_water"].vertex_color_use_as_albedo = false
@@ -756,6 +757,10 @@ func _way_out() -> Vector3:
 ## The key E: a door of a house if it is closer than the cars, or a car.
 func use() -> void:
 	if not in_car:
+		var lift := Lift.near(walker.global_position)
+		if lift:
+			lift.press(walker.global_position)
+			return
 		var door := Stairs.door_near(walker.global_position)
 		if door:
 			var far := door.global_position.distance_to(walker.global_position)
