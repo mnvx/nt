@@ -4,10 +4,12 @@
 
 Прототип игры: настоящий район Москвы, по которому можно ездить на семёрке, Форде Фьюжн или Хёндэ Крете и ходить пешком. Godot 4.8, карта из OpenStreetMap.
 
-## Запуск на Mac
+## Запуск
+
+Команды одни и те же на Mac, Linux и Windows:
 
 ```
-make install   # один раз: скачает Godot и соберёт карту
+make install   # один раз: скачает Godot для твоей системы и соберёт карту
 make start
 ```
 
@@ -18,7 +20,7 @@ make install-chekhov
 make start-chekhov
 ```
 
-Нужен Python 3.10 или новее. После правок в `data/corrections/moscow.json` пересобери карту: `make map`. Для Чехова: `chekhov.json` и `make map-chekhov`.
+Нужны `make` и Python 3.10 или новее. На Windows: `winget install ezwinports.make Python.Python.3.13`, потом открой новый терминал. После правок в `data/corrections/moscow.json` пересобери карту: `make map`. Для Чехова: `chekhov.json` и `make map-chekhov`.
 
 ## Клавиши
 

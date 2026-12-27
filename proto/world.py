@@ -5,7 +5,7 @@ World axes in the output: X east, Y up, Z south, meters from the center of the c
 Usage: world.py [--city name] [--only ix,iy;ix,iy] [--radius m]
 """
 import heapq, json, math, os, random, shutil, struct, sys, time, zlib
-from multiprocessing import get_context
+from multiprocessing import get_all_start_methods, get_context
 import numpy as np
 import shapely
 from PIL import Image, ImageDraw
@@ -22,7 +22,7 @@ RADIUS = float(arg('--radius', SPEC['radius']))
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 111132
 CELL, TILE, HALF, CURB = 4, 200, 5200, 0.15
 SUB = TILE * 2                                    # raster cells of 0.5 m per tile
-say = lambda *a: print('%5.1f s' % (time.time() - T0), *a, flush=True)
+say = lambda *a: __name__ == '__main__' and print('%5.1f s' % (time.time() - T0), *a, flush=True)
 loc = lambda q: ((q['lon'] - LON0) * KX, (q['lat'] - LAT0) * KY)
 load = lambda k: json.load(open(f'{C}/osm5_{k}.json'))['elements']
 TOWN = fix.get('town', False)                     # a small town, see its corrections
@@ -840,7 +840,8 @@ if __name__ == '__main__':
     keys = [(i, j) for i in range(-n, n) for j in range(-n, n) if math.hypot(max(i * TILE, -(i + 1) * TILE, 0), max(j * TILE, -(j + 1) * TILE, 0)) < RADIUS]
     if '--only' in sys.argv: keys = [tuple(map(int, k.split(','))) for k in arg('--only', '').split(';')]
     os.makedirs(OUT, exist_ok=True); keys.sort(key=lambda k: math.hypot(*k)); tot = np.zeros(3, int); bad = 0; done = 0
-    with get_context('fork').Pool(8) as pool:
+    # Windows has no fork: there every process reads the map again, so it takes longer and more memory
+    with (get_context('fork').Pool(8) if 'fork' in get_all_start_methods() else get_context('spawn').Pool(4)) as pool:
         for key, r, err in pool.imap_unordered(job, keys, chunksize=4):
             done += 1
             if err: bad += 1; print(key, err, flush=True) if bad < 4 else None
