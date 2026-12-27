@@ -728,13 +728,13 @@ func _pitched(ring: Array[Vector3], a: Vector3, z: Vector3, gable: bool, col: Co
 			var mid: Vector3 = (rp + rq) / 2
 			_b.tri(_wall, p, q, Vector3(mid.x, a.y, mid.z) + n * maxf(0.0, (p - mid).dot(n)), _paint * 0.95)
 			continue
-		var hang := 0.4
+		var hang := 0.4 if p.distance_to(q) > 1.2 else 0.0      # a cut corner
 		var fall := (a.y - p.y) / maxf(0.5, absf((rp - p).dot(n)))
 		var po := p + n * hang - Vector3.UP * hang * fall
 		var qo := q + n * hang - Vector3.UP * hang * fall
+		po -= u * hang                           # so that two slopes meet over the corner
+		qo += u * hang
 		if gable:
-			po -= u * hang
-			qo += u * hang
 			rp += along * signf((rp - (a + z) / 2).dot(along)) * hang
 			rq += along * signf((rq - (a + z) / 2).dot(along)) * hang
 		var k := _rng.randf_range(0.92, 1.0)

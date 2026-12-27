@@ -25,6 +25,8 @@ var cam_mode := 0
 var look := Vector2.ZERO
 var look_idle := 9.0
 var show_help := true
+var sound: Node                    # the sounds of the car, also only in a real game
+var music: Node                    # only in a real game, not in tests
 var _watch := 0.0               # s, until the next look for staircases near the player
 var frame_times := PackedFloat32Array()
 var stats := ""
@@ -66,6 +68,7 @@ func _ground_materials() -> void:
 		"pitch": ["clean_asphalt", 2.0, Color(0.06, 0.2, 0.08), 0.9, 1.0],
 		"dirt": ["grass_ground", 3.0, Color(0.17, 0.125, 0.08), 0.75, 1.0],
 		"grass": ["grass_ground", 2.5, Color(0.085, 0.13, 0.04), 0.6, 1.0],
+		"ballast": ["clean_asphalt", 0.9, Color(0.125, 0.112, 0.1), 0.75, 1.0],
 		"mud": ["grass_ground", 1.7, Color(0.095, 0.068, 0.043), 0.85, 1.0],
 		"rut": ["clean_asphalt", 1.1, Color(0.042, 0.03, 0.02), 0.9, 1.0],
 	}
@@ -80,7 +83,7 @@ func _ground_materials() -> void:
 		m.set_shader_parameter("tone", Vector3(look[2].r, look[2].g, look[2].b))
 		m.set_shader_parameter("tone_mix", look[3])
 		m.set_shader_parameter("bright", look[4])
-		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud"] else 0.55)
+		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud", "ballast"] else 0.55)
 		m.set_shader_parameter("is_grass", 1.0 if layer == "grass" else 0.0)
 		m.set_shader_parameter("wet", {"rut": 1.0, "mud": 0.35}.get(layer, 0.0))
 		m.set_shader_parameter("patched", 1.0 if layer in ["street", "yard"] else 0.0)
@@ -123,6 +126,10 @@ func _make_materials() -> void:
 	mats["brick"] = _tex("concrete_wall_008", Color(0.42, 0.27, 0.21), 2.0)
 	mats["old_brick"] = _tex("glazed_brick", Color(0.46, 0.29, 0.22), 1.0, 0.7)
 	mats["old_brick"].roughness_texture = null
+	mats["rail"] = _mat(Color(0.5, 0.49, 0.47), 0.35, 0.8)
+	mats["rust"] = _mat(Color(0.2, 0.125, 0.085), 0.85)
+	mats["sleeper"] = _mat(Color(0.12, 0.095, 0.075), 0.95)
+	mats["planks"] = _mat(Color(0.25, 0.2, 0.15), 0.9)
 	mats["steel"] = _mat(Color(0.42, 0.44, 0.46), 0.42, 0.45)
 	for k: String in ["stele", "order"]:
 		mats[k] = _mat(Color.WHITE, 0.45, 0.25)
@@ -139,6 +146,9 @@ func _make_materials() -> void:
 	mats["rail"] = _mat(Color(0.13, 0.14, 0.16), 0.25, 0.4)
 	mats["red_fence"] = _mat(Color(0.28, 0.07, 0.07), 0.6)
 	mats["gate"] = _mat(Color(0.24, 0.17, 0.14), 0.6, 0.3)
+	mats["signal"] = ShaderMaterial.new()
+	mats["signal"].shader = load("res://shaders/signal.gdshader")
+	mats["signal_box"] = _mat(Color(0.022, 0.024, 0.024), 0.6)
 	mats["marking"] = _mat(Color(0.72, 0.72, 0.7), 0.8)
 	mats["accent_blue"] = _tex("concrete_wall_008", Color(0.5, 0.6, 0.68), 3.0, 0.6)
 	mats["plinth"] = _tex("concrete_wall_008", Color(0.4, 0.4, 0.39), 2.5)
@@ -577,7 +587,14 @@ func _ready() -> void:
 	elif OS.get_cmdline_user_args().has("--bench"):
 		add_child(load("res://scripts/bench.gd").new())
 	else:
+		music = load("res://scripts/music.gd").new()
+		add_child(music)
+		add_sound()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func add_sound() -> void:
+	sound = load("res://scripts/car_sound.gd").new()
+	add_child(sound)
 
 func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -598,6 +615,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_L: car.set_lights(not car.head_lights[0].visible)
 			KEY_C: cam_mode = (cam_mode + 1) % 2
 			KEY_R: car.put_back()
+			KEY_M: if music: music.toggle()
 			KEY_H: show_help = not show_help
 			KEY_E: use()
 
@@ -673,6 +691,8 @@ func toggle_car() -> void:
 		if absf(car.speed) > 1.5:
 			return
 		in_car = false
+		if sound:
+			sound.leave()
 		walker.global_position = _way_out()
 		walker.rotation.y = car.global_rotation.y + PI
 		walker.velocity = Vector3.ZERO
@@ -690,6 +710,8 @@ func toggle_car() -> void:
 			car = near
 			car.set_lights(lit)
 		in_car = true
+		if sound:
+			sound.enter(car)
 		look = Vector2.ZERO
 		# The walker jumps to a far place and back. For the physics that is a hit at a huge speed,
 		# it could throw the car away when the player gets out.
@@ -768,5 +790,5 @@ func _measure(delta: float) -> void:
 	if in_car:
 		text += "\n%d км/ч" % roundi(absf(car.speed) * 3.6)
 	if show_help:
-		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nC — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nH — спрятать подсказки, Esc дважды — выход"
+		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nG — сигнал, C — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nM — выключить или включить музыку\nH — спрятать подсказки, Esc дважды — выход"
 	hud.text = text

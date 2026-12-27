@@ -82,14 +82,16 @@ for e in fix.get('extra_buildings', []):           # houses that OSM does not ha
     a, z = np.array(e['line'], float); u = (z - a) / np.linalg.norm(z - a); c = [tuple(a + u * q[0] + np.array([-u[1], u[0]]) * q[1]) for q in e['shape']]
     B.append({'id': e['id'], 't': {'building': 'yes'}, 'p': orient(Polygon(c), 1.0), 'corners': c, 'extra': e})
 RAVINE = {r['river']: r for r in fix.get('ravines', [])}
-wood, water, parks, play, pitch, barrier, streams, rails = [], [], [], [], [], [], [], []
+wood, water, parks, play, pitch, barrier, streams, rails = [], [], [], [], [], [], [], []; tracks = []
 barrier += [(f['kind'], LineString(f['line'])) for f in fix.get('fences', [])]
 for e in load('areas'):
     t = e.get('tags', {})
     if t.get('barrier') in ('fence', 'wall') and e['type'] == 'way' and e['id'] not in fix.get('drop_fences', []): barrier.append((fix.get('fence_kinds', {}).get(str(e['id']), t['barrier']), LineString([loc(q) for q in e['geometry'] if q])))
     if t.get('waterway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': streams.append(LineString([loc(q) for q in e['geometry'] if q]).buffer(RAVINE[e['id']]['stream'] if e['id'] in RAVINE else 4 if t['waterway'] == 'river' else 1.2))
     if e['id'] in RAVINE: RAVINE[e['id']]['l'] = LineString([loc(q) for q in e['geometry'] if q])
-    if t.get('railway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way': rails.append(LineString([loc(q) for q in e['geometry'] if q]))
+    if t.get('railway') and t.get('tunnel') in (None, 'no') and e['type'] == 'way':
+        l = LineString([loc(q) for q in e['geometry'] if q]); rails.append(l)
+        tracks.append({'id': e['id'], 't': t, 'l': shapely.segmentize(l, 12.0), 'k': 'rail', 'hw': 1.9, 'tram': t['railway'] == 'tram', 'wood': 'service' in t, 'bridge': t.get('bridge', 'no') not in ('no', '')})
     dst = wood if t.get('natural') in ('wood', 'scrub') or t.get('landuse') == 'forest' else water if t.get('natural') == 'water' else parks if t.get('amenity') == 'parking' and t.get('parking') not in ('underground', 'multi-storey', 'rooftop') else play if t.get('leisure') in ('playground', 'fitness_station') else pitch if t.get('leisure') == 'pitch' else None
     if dst is not None: dst += polys(area_of(e))
 say('ways', len(W), 'buildings', len(B), 'woods', len(wood), 'water', len(water), 'parking', len(parks))
@@ -196,9 +198,24 @@ while heap:
     lift[q] = h
     for o, d in graph.get(q, []):
         if h - 0.05 * d > max(lift.get(o, 0), 0.05): heapq.heappush(heap, (-(h - 0.05 * d), o))
+# A railway over a road is lifted in the same way, but its slope is gentle.
+seeds, rgraph, rlift = {}, {}, {}
+for w in tracks:
+    c = [key(q) for q in w['l'].coords]
+    for a, b in zip(c, c[1:]): d = math.dist(a, b); rgraph.setdefault(a, []).append((b, d)); rgraph.setdefault(b, []).append((a, d))
+    if not w['bridge']: continue
+    cross = [w['l'].intersection(cars[q]['l']) for q in tree.query(w['l'], predicate='crosses') if not cars[q]['bridge']]
+    for q in w['l'].coords: seeds[key(q)] = max([6.3 - 0.02 * c.distance(Point(q)) for c in cross], default=0.6)
+heap = [(-h, q) for q, h in seeds.items()]; heapq.heapify(heap)
+while heap:
+    h, q = heapq.heappop(heap); h = -h
+    if rlift.get(q, 0) >= h: continue
+    rlift[q] = h
+    for o, d in rgraph.get(q, []):
+        if h - 0.025 * d > max(rlift.get(o, 0), 0.05): heapq.heappush(heap, (-(h - 0.025 * d), o))
 D = np.zeros_like(H); dp = pin.copy(); low = np.zeros_like(pin); nb = 0
-for w in cars:
-    c = list(w['l'].coords); r = [lift.get(key(q), 0) for q in c]; w['r'] = r
+for w in cars + tracks:
+    c = list(w['l'].coords); r = [(rlift if w['k'] == 'rail' else lift).get(key(q), 0) for q in c]; w['r'] = r
     if w['bridge']: nb += 1; continue
     for (a, b, ra, rb) in zip(c, c[1:], r, r[1:]):
         s = LineString([a, b])
@@ -206,14 +223,14 @@ for w in cars:
         if max(ra, rb) > 0.05:
             j, i = cells(s, w['hw'] + 3)
             if len(j): f = shapely.line_locate_point(s, shapely.points(ax[i], ax[j]), normalized=True); D[j, i] = np.maximum(D[j, i], ra + (rb - ra) * f); dp[j, i] = True
-for w in cars:                                    # a road below a bridge stays where it is
+for w in cars + tracks:                           # a road below a bridge stays where it is
     if w['bridge'] or max(w['r']) > 0.3: continue
     x0, y0, x1, y1 = w['l'].bounds
     j, i = cells(w['l'], w['hw'] + 1.5); hit = D[j, i] > 0
     if hit.any(): D[j[hit], i[hit]] = 0
     dp[j, i] = True
 D[pin] = 0
-for w in cars:                                    # the ramp itself wins over everything next to it
+for w in cars + tracks:                           # the ramp itself wins over everything next to it
     if w['bridge'] or max(w['r']) <= 0.3: continue
     c = list(w['l'].coords)
     for a, b, ra, rb in zip(c, c[1:], w['r'], w['r'][1:]):
@@ -225,7 +242,7 @@ D = relax(D, dp, np.zeros_like(D), 24, 0.93); H = (H + D).astype(np.float32)
 # --- Roads are level from side to side: cells near a road take the height of its center line
 def level_roads(H, grow=2.6):
     up, wt = np.zeros(H.shape), np.zeros(H.shape)
-    for w in cars:
+    for w in cars + tracks:
         if w['bridge']: continue
         c = np.array(w['l'].coords); s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))]); at_ = np.append(np.arange(0, s[-1], 6.0), s[-1])
         h = bil(H, np.interp(at_, s, c[:, 0]), np.interp(at_, s, c[:, 1])); m = np.pad(h, 1, mode='edge'); h[1:-1] = (m[:-2] + 2 * h + m[2:])[1:-1] / 4
@@ -238,13 +255,84 @@ flat = H
 for _ in range(2): flat = level_roads(flat)
 H0, H = H, flat
 raw_h = H0 - D                                    # the ground without embankments, bridges stand on it
-ground_ends = {key(q) for w in cars if not w['bridge'] for q in w['l'].coords}
-for w in cars:                                    # deck heights, both ends meet the road exactly
+ground_ends = {key(q) for w in cars + tracks if not w['bridge'] for q in w['l'].coords}
+for w in cars + tracks:                           # deck heights, both ends meet the road exactly
     if not w['bridge']: continue
     c = np.array(w['l'].coords); s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))]); y = bil(raw_h, c[:, 0], c[:, 1]) + np.array(w['r'])
     fix_ = [float(bil(H, *c[k])) - y[k] if key(c[k]) in ground_ends else 0.0 for k in (0, -1)]
     w['s'], w['y'] = s, y + fix_[0] * np.clip(1 - s / 40, 0, 1) * (1 - s / s[-1]) + fix_[1] * np.clip(1 - (s[-1] - s) / 40, 0, 1) * (s / s[-1])
 say('bridges', nb, 'highest %.1f m' % max(lift.values(), default=0))
+
+# --- Railways: a bed of gravel, sleepers, two rails. On a crossing the rails go down to the asphalt and the road has a gentle hump
+BED, RAIL = 0.12, 0.31                            # over the grass: the gravel, the heads of the rails
+LOW = 0.05                                        # the heads of the rails over the asphalt of a crossing
+ctree = STRtree([w['l'] for w in cars]); ftree = STRtree([w['l'] for w in W if w['k'] != 'car']); feet = [w for w in W if w['k'] != 'car']
+def pieces(l, zone):
+    """Parts of a line inside a zone, as distances along it."""
+    out = []
+    for g in getattr(l.intersection(zone), 'geoms', [l.intersection(zone)]):
+        if g.geom_type == 'LineString' and g.length > 0.05: a, b = sorted(l.project(Point(g.coords[k])) for k in (0, -1)); out.append((a, b))
+    return sorted(out)
+humps = []
+for w in tracks: w['road'], w['foot'], w['in'] = [], [], None
+for w in tracks:                                  # a tram that crosses a river on the bridge of a street lies in its asphalt
+    if not w['bridge']: continue
+    m = w['l'].interpolate(0.5, normalized=True); o = next((cars[q] for q in ctree.query(m.buffer(12)) if cars[q]['bridge'] and cars[q]['l'].distance(m) < cars[q]['hw'] + 1.5), None)
+    if not o: continue
+    w['in'] = o; w['road'] = [(0, w['l'].length)]
+    for v in tracks:
+        if v['bridge']: continue
+        for k, s in ((0, 0.0), (-1, v['l'].length)):
+            if key(v['l'].coords[k]) in (key(w['l'].coords[0]), key(w['l'].coords[-1])): v['road'].append((s, s))
+for w in tracks:
+    l = w['l']
+    if w['bridge']: continue
+    near = [cars[q] for q in ctree.query(l.buffer(12)) if not cars[q]['bridge']]
+    if near: w['road'] += pieces(l, unary_union([o['l'].buffer(o['hw'] + 0.9, cap_style='flat') for o in near]))
+    near = [feet[q] for q in ftree.query(l, predicate='crosses') if not feet[q]['bridge']]
+    w['foot'] = [(a, b) for a, b in pieces(l, unary_union([o['l'].buffer(max(o['hw'], 1.2) + 0.2) for o in near])) if b - a < 12] if near else []
+    if not w['tram']: humps += [l.interpolate((a + b) / 2) for a, b in w['road'] if 0 < b - a < 30]
+up = np.zeros(H.shape)
+for p in humps:
+    j, i = cells(p, 15)
+    if len(j): up[j, i] = np.maximum(up[j, i], 0.22 * np.exp(-((ax[i] - p.x) ** 2 + (ax[j] - p.y) ** 2) / 49))
+up[pin] = 0; H = (H + up).astype(np.float32)
+def sunk(w, s):
+    """1 on a crossing with a road, 0 on the open track, smooth between them."""
+    s = np.asarray(s, float); d = np.full(s.shape, 99.0)
+    for a, b in w['road']: d = np.minimum(d, np.maximum(np.maximum(a - s, s - b), 0))
+    f = np.clip(1 - d / 13, 0, 1); return f * f * (3 - 2 * f)
+ttree = STRtree([w['l'] for w in tracks]); rail_segments, sleepers = {}, {}
+for n, w in enumerate(tracks):
+    l = w['l']; at_ = [float(v) for v in np.arange(0, l.length, 4.0)] + [l.length] + [l.project(Point(q)) for q in l.simplify(0.05).coords] + [v for z in w['road'] + w['foot'] for v in z]
+    at_ = sorted(at_); at_ = np.array([v for k, v in enumerate(at_) if k == 0 or v - at_[k - 1] > 0.02]); c = np.array([l.interpolate(v).coords[0] for v in at_]); f = sunk(w, at_)
+    if len(at_) < 2: continue
+    y = np.interp(shapely.line_locate_point(w['in']['l'], shapely.points(c)), w['in']['s'], w['in']['y']) + 0.03 if w['in'] else np.interp(at_, w['s'], w['y']) if w['bridge'] else bil(H, c[:, 0], c[:, 1]); head = y + (CURB + RAIL) * (1 - f) + LOW * f
+    d = np.array([(lambda a, b: (b[0] - a[0], b[1] - a[1]))(l.interpolate(max(v - 0.5, 0)).coords[0], l.interpolate(min(v + 0.5, l.length)).coords[0]) for v in at_]); d /= np.linalg.norm(d, axis=1)[:, None]
+    for k in range(len(at_) - 1):
+        m = (at_[k] + at_[k + 1]) / 2; kind = 3 if w['in'] else next((1 if b - a < 30 else 3 for a, b in w['road'] if a <= m <= b), 0) or (2 if any(a <= m <= b for a, b in w['foot']) else 0)
+        x_, y_ = (c[k] + c[k + 1]) / 2; rail_segments.setdefault((math.floor(x_ / TILE), math.floor(y_ / TILE)), []).append((*c[k], head[k], *c[k + 1], head[k + 1], *d[k], *d[k + 1], kind))
+    s = np.arange(0.3, l.length, 0.6); s = s[(sunk(w, s) < 0.93) & ~np.any([(s > a - .2) & (s < b + .2) for a, b in w['road']] or [np.zeros(len(s), bool)], 0) & ~np.any([(s > a - .2) & (s < b + .2) for a, b in w['foot']] or [np.zeros(len(s), bool)], 0)]
+    if not len(s): continue
+    p = shapely.line_interpolate_point(l, s); X, Y = shapely.get_x(p), shapely.get_y(p); ok = np.ones(len(s), bool)
+    for q in ttree.query(l.buffer(1.4)):          # at a switch the sleepers of the first track are enough
+        if q < n: o = tracks[q]['l']; v = shapely.line_locate_point(o, p); ok &= ~((shapely.distance(o, p) < 1.4) & (v > 0.3) & (v < o.length - 0.3))
+    h = np.interp(s, at_, head) - (RAIL - BED) * (1 - sunk(w, s)) + 0.03; dx, dy = np.interp(s, at_, d[:, 0]), np.interp(s, at_, d[:, 1]); t = np.gradient(np.interp(s, at_, head), s) if len(s) > 1 else np.zeros(1)
+    for q in zip(X[ok], Y[ok], h[ok], dx[ok], dy[ok], t[ok]): sleepers.setdefault((math.floor(q[0] / TILE), math.floor(q[1] / TILE)), []).append((*q, float(w['wood'])))
+say('railways', len(tracks), 'crossings', len(humps), 'sleepers', sum(map(len, sleepers.values())))
+def nearest_track(x, y, bridges=False):
+    """For points: the distance to the nearest track on the ground, how sunk it is there, is it in the street along its way."""
+    p = shapely.points(np.asarray(x, float), np.asarray(y, float)); d = np.full(len(p), 99.0); f = np.zeros(len(p))
+    if not len(p): return d, f
+    x0, y0, x1, y1 = shapely.total_bounds(p)
+    for q in ttree.query(box(x0 - 3, y0 - 3, x1 + 3, y1 + 3)):
+        w = tracks[q]
+        if w['bridge']: continue
+        e = shapely.distance(w['l'], p); near = e < d
+        if near.any(): d[near] = e[near]; f[near] = sunk(w, shapely.line_locate_point(w['l'], p[near]))
+    return d, f
+def bed_up(x, y):
+    d, f = nearest_track(x, y); k = np.clip(2.6 - d, 0, 1); return CURB + (BED * (1 - f) - CURB * f) * k
 
 # --- Retaining walls: a step in the ground that the 4 m grid cannot hold
 walls = []
@@ -370,6 +458,84 @@ for w in cars:
                 lift_ = 0
                 if w['bridge']: lift_ = np.interp([l.project(a), l.project(b)], w['s'], w['y'])
                 dashes[tid(a.x, a.y)].append((a.x, a.y, b.x, b.y, lift_, w['bridge']))
+# --- Traffic lights: the map has points on the roads, a post stands to the right of the road before each of them
+signals = defaultdict(list)                       # tile -> posts
+def make_signals():
+    N = {e['id']: e for e in load('signals') if e['tags'].get('crossing:signals') != 'no' or e['tags'].get('highway') == 'traffic_signals'}
+    pos = {n: loc(q) for e in roads for n, q in zip(e.get('nodes', []), e['geometry']) if q}; nb = defaultdict(list)
+    for w in cars:
+        o = w['t'].get('oneway', 'yes' if w['t'].get('junction') == 'roundabout' or w['t']['highway'] == 'motorway' else 'no')
+        for a, b in zip(w['n'] or [], (w['n'] or [])[1:]): nb[a].append((b, w, o != '-1', o not in ('yes', '1', 'true'), 1)); nb[b].append((a, w, o not in ('yes', '1', 'true'), o != '-1', -1))
+    def way(a, b): d = math.dist(pos[a], pos[b]) or 1; return (pos[b][0] - pos[a][0]) / d, (pos[b][1] - pos[a][1]) / d
+    arms = lambda n: len({q[0] for q in nb[n] if q[1]['t']['highway'] != 'service'})
+    def back(n, prev, far):
+        """Nodes against the traffic: (node, distance from n), straight on where the road splits."""
+        out, d = [(n, 0.0)], 0.0
+        while True:
+            d += math.dist(pos[n], pos[prev]); out.append((prev, d))
+            if d > far: return out
+            u = way(prev, n); c = [(sum(p * q for p, q in zip(way(q[0], prev), u)), q[0]) for q in nb[prev] if q[3] and q[0] != n]; c = max(c, default=(0, 0))
+            if c[0] < 0.5: return out
+            n, prev = prev, c[1]
+    def near_junction(n, prev, far): return next((m for m, d in back(n, prev, far)[1:] if d <= far and arms(m) > 2), None)
+    on = {n for n in N if n in nb and not all(q[1]['bridge'] for q in nb[n])}
+    # lights that stand close belong to one crossroads and switch together
+    group = {n: n for n in on}
+    def root(n):
+        while group[n] != n: n = group[n]
+        return n
+    ids = sorted(on); st = STRtree([Point(pos[n]) for n in ids])
+    for n in ids:
+        for q in st.query(Point(pos[n]).buffer(45), predicate='intersects'): group[root(ids[q])] = root(n)
+    size = defaultdict(int)
+    for n in ids: size[root(n)] += 1
+    come = {}                                     # (node, node before it) -> way: where cars must stop
+    for n in ids:
+        t = N[n]['tags']; light = t.get('highway') == 'traffic_signals'; said = t.get('traffic_signals:direction')
+        c = [q for q in nb[n] if q[3] and (q[1]['t']['highway'] != 'service' or arms(n) < 2)]
+        if light and arms(n) < 3:
+            # q[4] is 1 when the road was drawn from n to the neighbour, so cars from there go backward
+            if said in ('forward', 'backward'): c = [q for q in c if (q[4] == -1) == (said == 'forward')]
+            elif len(c) > 1:
+                k = [q for q in c if any(o[2] and o[0] != q[0] and near_junction(n, o[0], 40) for o in nb[n])]      # a crossroads is ahead
+                c = k or c
+        elif not light: c = [q for q in c if size[root(n)] < 3 or not near_junction(n, q[0], 32)]                    # cars that leave the crossroads
+        for q in c: come[n, q[0]] = q[1]
+    posts = []; axis = {}
+    for (n, prev), w in come.items():
+        r = root(n); k = (w['hw'], -n)
+        if r not in axis or k > axis[r][0]: u = way(prev, n); axis[r] = k, math.atan2(u[1], u[0])
+    def side_of(n, u): return int(abs(math.cos(math.atan2(u[1], u[0]) - axis[root(n)][1])) < 0.7071) if root(n) in axis else 0
+    def put(n, u, w, d, side, veh, man):
+        x, y = pos[n][0] - u[0] * d, pos[n][1] - u[1] * d; one = not any(q[1] is w and q[3] and q[2] for q in nb[n]); wide = w['hw'] >= (4.4 if one else 6.4)
+        posts.append((x, y, u[0], u[1], side, w['hw'], veh, (w['hw'] * (1.0 if one else 0.5)) if veh and side > 0 and wide else 0, man, side_of(n, u), root(n) * 7 % 60))
+    stops = {}
+    for (n, prev), w in come.items():
+        b = back(n, prev, 45); hit = False
+        for (m, d), (p, _) in zip(b[1:], b[2:]):
+            if d > 45: break
+            if (m, p) in come: hit = True; break
+            if arms(m) > 2 and size[root(n)] > 2 and any(root(o) == root(n) for o in ids if o == m): hit = True; break
+        if hit: continue                          # there is a light before this one
+        if N[n]['tags'].get('highway') == 'crossing': d = 3.0
+        elif arms(n) > 2: d = max([q[1]['hw'] for q in nb[n] if q[1] is not w and abs(sum(a * b for a, b in zip(way(n, q[0]), way(n, prev)))) < 0.8] + [3]) + 2.5
+        else: d = 0.5
+        if N[n]['tags'].get('highway') != 'crossing' and d > math.dist(pos[n], pos[prev]): d = math.dist(pos[n], pos[prev]) * 0.9
+        stops[n, prev] = d
+    for n in ids:
+        if N[n]['tags'].get('highway') != 'crossing' and N[n]['tags'].get('crossing') != 'traffic_signals': continue
+        c = [q for q in nb[n] if q[1]['t']['highway'] != 'service'] or nb[n]
+        if not c: continue
+        # two posts, each on the side from which cars come
+        q = next((q for q in c if q[3]), c[0]); u = way(q[0], n); two = any(o[2] and o[3] for o in c); w = q[1]
+        put(n, u, w, 3.0, 1, (n, q[0]) in stops, 1); o = next((o for o in c if o[3] and o[0] != q[0]), None) if two else None
+        if o: v = way(o[0], n); put(n, v, o[1], 3.0, 1, (n, o[0]) in stops, 1)
+        else: put(n, u, w, 3.0, -1, (n, q[0]) in stops and w['hw'] >= 4.4, 1)
+        for k in ((n, q[0]), (n, o[0]) if o else None): stops.pop(k, None)
+    for (n, prev), d in stops.items(): put(n, way(prev, n), come[n, prev], d, 1, True, 0)
+    for p in posts: signals[tid(p[0], p[1])].append(p)
+    say('traffic lights', len(posts), 'posts,', sum(p[6] for p in posts), 'for cars,', sum(p[8] for p in posts), 'for people, crossroads', len(size))
+make_signals()
 wtree = STRtree([w['l'] for w in W]); ptree = STRtree(parks); woodt = STRtree(wood); watert = STRtree(water); playt = STRtree(play); pitcht = STRtree(pitch); streamt = STRtree(streams); bart = STRtree([b[1] for b in barrier]); railt = STRtree(rails)
 own = [Polygon(p['polygon'] if 'polygon' in p else [px(q) for q in p['polygon_px']]).buffer(0.8).buffer(-0.8) for p in fix.get('parking', [])]
 strips = [g for i, (p, g) in enumerate(zip(fix.get('parking', []), own)) if i > 1 or p.get('strip')]
@@ -443,7 +609,7 @@ def drape(g, up, ox, oy):
                 if ar < 0: s = [s[0], s[2], s[1]]
                 ix.extend(put(*q) for q in (s[0], s[2], s[1]))
     if not ix: return None
-    va = np.array(vs); y = hy(va[:, 0], va[:, 1]) + up; e = 1.0
+    va = np.array(vs); y = hy(va[:, 0], va[:, 1]) + (up(va[:, 0], va[:, 1]) if callable(up) else up); e = 1.0
     hn = (lambda x, y: bil(H, x, y) - gorge(x, y)) if near_gorge((ox, oy, ox + TILE, oy + TILE)) else lambda x, y: bil(H, x, y)
     nx = (hn(va[:, 0]-e, va[:, 1]) - hn(va[:, 0]+e, va[:, 1])) / (2*e); ny = (hn(va[:, 0], va[:, 1]-e) - hn(va[:, 0], va[:, 1]+e)) / (2*e)
     nn = np.stack([nx, np.ones_like(nx), -ny], 1); nn /= np.linalg.norm(nn, axis=1)[:, None]
@@ -579,7 +745,7 @@ def pitched(b, q, ox, oy):
     """The ridge of the roof of a village house: along its longer side, with gables or without them."""
     r = q.minimum_rotated_rectangle; c = list(r.exterior.coords)
     if len(q.interiors) or q.area < 0.7 * r.area: return {}
-    a, z = (c[0], c[1]) if math.dist(c[0], c[1]) > math.dist(c[1], c[2]) else (c[1], c[2]); L = math.dist(a, z); D = r.area / L; gable = b['id'] % 7 < 5; k = (L / 2 if gable else max(L - D, 0.4) / 2) / L; o = r.centroid
+    a, z = (c[0], c[1]) if math.dist(c[0], c[1]) > math.dist(c[1], c[2]) else (c[1], c[2]); L = math.dist(a, z); D = r.area / L; gable = b['id'] % 7 < 5 and len(q.exterior.coords) == 5; k = (L / 2 if gable else max(L - D, 0.4) / 2) / L; o = r.centroid
     v = ((z[0] - a[0]) * k, (z[1] - a[1]) * k)
     return {'pitch': [round(o.x - v[0] - ox, 2), round(o.y - v[1] - oy, 2), round(o.x + v[0] - ox, 2), round(o.y + v[1] - oy, 2), round(min(max(D * (0.42 if gable else 0.34), 0.7), 4.0), 2), int(gable)]}
 HEIGHT = {'tower': 2.8, 'public': 3.3, 'hall': 3.5, 'shop': 4.0}
@@ -594,6 +760,10 @@ def make_tile(key, snap=False):
     if holes: allb = allb.difference(unary_union(holes))
     wat = unary_union([water[q] for q in watert.query(big)] + [streams[q] for q in streamt.query(big)]).intersection(big)
     ws = [W[q] for q in wtree.query(tile.buffer(45))]
+    lines = [tracks[q]['l'] for q in ttree.query(big) if not tracks[q]['bridge']]; BAL = CORE = Polygon()
+    if lines:
+        near = tile.buffer(60); level_ = unary_union([w['l'].intersection(near).buffer(w['hw']) for w in ws if w['k'] == 'car' and not w['bridge']] + [allb.buffer(0.3)]); lines = [l.intersection(near) for l in lines]
+        BAL = unary_union([l.buffer(2.6) for l in lines]).difference(level_).buffer(-0.7).buffer(0.7).difference(level_).intersection(big); wat = wat.difference(BAL)
     street, drive, foot, dirt, deck = [], [], [], [], []
     for w in ws:
         l, h = w['l'], w['hw']
@@ -604,10 +774,10 @@ def make_tile(key, snap=False):
         elif w['k'] == 'foot': foot.append(l.buffer(h))
         else: dirt.append(l.buffer(h))
     dirt += [LineString(p['line']).buffer(p['width'] / 2, cap_style='flat') for p in fix.get('worn', [])]
-    dirt += [rails[q].intersection(tile.buffer(60)).buffer(1.7) for q in railt.query(big)]
     pk_near = [parks[q] for q in ptree.query(big)]; ours = [g for g in OWN if g.intersects(big)]; own_near = [g for g in own if g.intersects(big)]
     STREET = unary_union(street).buffer(5).buffer(-5); road = unary_union(street + drive).buffer(3.5).buffer(-3.5)
     road = unary_union([road] + pk_near + ours).buffer(0.9).buffer(-0.9).buffer(-0.4).buffer(0.4).difference(allb.buffer(0.8).difference(through)).difference(wat).intersection(big)
+    if not BAL.is_empty: road = road.difference(BAL).buffer(-0.2).buffer(0.2)
     for b in bs:
         if 'front' in b:
             d, f, _, _ = b['front']; c = list(f.coords); foot.append(road.buffer(1.9).intersection(Polygon(c + [(q[0] + d[0] * 9, q[1] + d[1] * 9) for q in c[::-1]]).buffer(0)))
@@ -618,20 +788,26 @@ def make_tile(key, snap=False):
     for p in fix.get('paths', []): foot.append(LineString(p['line']).buffer(p['width'] / 2))
     if snap: FOOT = shapely.MultiPolygon(polys(shapely.difference(shapely.union_all(foot, grid_size=0.01), shapely.union_all([shapely.MultiPolygon(polys(g)) for g in (road, allb.buffer(0.3), wat)], grid_size=0.01), grid_size=0.01))).intersection(big).buffer(-0.15).buffer(0.15)
     else: FOOT = unary_union(foot).difference(road).difference(allb.buffer(0.3)).difference(wat).intersection(big).buffer(-0.15).buffer(0.15)
+    if not BAL.is_empty: FOOT = FOOT.difference(BAL)
     pl = unary_union([play[q] for q in playt.query(big)]).difference(unary_union([road, allb.buffer(.5), wat])).intersection(big)
     pi = unary_union([pitch[q] for q in pitcht.query(big)]).difference(unary_union([road, allb, wat, pl])).intersection(big)
     FOOT = FOOT.difference(pl); DIRT = unary_union(dirt + [r['l'].buffer(r['stream'] + 2.6).intersection(big) for r in RAVINE.values() if r['l'].intersects(big)]).difference(unary_union([road, FOOT, pl, pi, allb, wat])).intersection(big)
+    if not BAL.is_empty: BAL = BAL.difference(unary_union([road, pl, pi])); pl, pi, DIRT = pl.difference(BAL), pi.difference(BAL), DIRT.difference(BAL)
     MUDS = RUT = Polygon(); G = {'grid_size': 0.01}; flat_ = lambda g: shapely.MultiPolygon(polys(g))         # many small shapes that touch each other need a grid
     if len(mudt.query(big)):
         MUDS = flat_(shapely.intersection(flat_(shapely.difference(shapely.union_all([MUD[q] for q in mudt.query(big)], **G), shapely.union_all([flat_(g) for g in (road, FOOT, pl, pi, allb.buffer(.5), wat)], **G), **G)), big, **G))
         RUT = flat_(shapely.intersection(shapely.union_all([RUTS[q] for q in rutt.query(big)], **G), MUDS, **G)); DIRT = flat_(shapely.difference(flat_(DIRT), MUDS, **G))
     cut = [LineString([w['a'], w['b'], w['b'] + w['in'] * w['return']]).buffer(0.2, cap_style='flat', join_style='mitre') for w in walls]
-    if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT)]
-    hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + cut + ([MUDS] if TOWN else [])); inner = allb.buffer(-0.4)
+    if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT, BAL = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT, BAL)]
+    if not BAL.is_empty: CORE = unary_union([l.buffer(1.6) for l in lines])
+    rest_ = cut + ([MUDS] if TOWN else []) + ([BAL] if not BAL.is_empty else []); hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + rest_); inner = allb.buffer(-0.4)
     layers = {'street': (road.intersection(STREET), 0.0), 'yard': (road.difference(STREET), 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'mud': (shapely.difference(MUDS, RUT, grid_size=0.01), CURB), 'rut': (RUT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
+    if not BAL.is_empty: layers['ballast'] = (BAL, bed_up)
     info['layers'] = []
     for name, (g, up) in layers.items():
-        m = drape(g.intersection(tile), up, ox, oy)
+        g = g.intersection(tile)
+        if name == 'ballast': g = shapely.GeometryCollection(polys(g.intersection(CORE)) + polys(g.difference(CORE)))      # the edge of the flat top is a line of its own
+        m = drape(g, up, ox, oy)
         if m is None: continue
         pk.add(name + '_v', m[0], '<f4'); pk.add(name + '_n', m[1], '<f4'); pk.add(name + '_i', m[2], '<i4'); info['layers'].append(name)
     # curbs, the asphalt is always on the left
@@ -642,6 +818,7 @@ def make_tile(key, snap=False):
             c = np.array(shapely.segmentize(r.simplify(0.04), 2.5).coords); m = (c[1:] + c[:-1]) / 2
             ok = (m[:, 0] >= ox) & (m[:, 0] < ox + TILE) & (m[:, 1] >= oy) & (m[:, 1] < oy + TILE)
             for a, b in zip(c[:-1][ok], c[1:][ok]): cv.append((*a, *b))
+    if cv and not BAL.is_empty: c = np.array(cv); d, f = nearest_track((c[:, 0] + c[:, 2]) / 2, (c[:, 1] + c[:, 3]) / 2); cv = c[~((d < 2.4) & (f > 0.5))].tolist()      # no curbs across the rails
     if cv: c = np.array(cv); pk.add('curbs', np.stack([c[:, 0]-ox, hy(c[:, 0], c[:, 1]), oy-c[:, 1], c[:, 2]-ox, hy(c[:, 2], c[:, 3]), oy-c[:, 3]], 1), '<f4')
     # heights for collisions and for placing things
     gi = (ox + HALF) // CELL; gj = (oy + HALF) // CELL; n = TILE // CELL + 1
@@ -653,12 +830,17 @@ def make_tile(key, snap=False):
             for q in p.interiors: dr.polygon([((x - ox + o) * r, (oy + TILE + o - y) * r) for x, y in q.coords], fill=hole)
     paint(dr, unary_union([road, wat]), 255, 0, 8, 0.25); cov = np.asarray(img, np.uint16).reshape(SUB + 1, 4, SUB + 1, 4).mean((1, 3))
     if cov.any(): pk.add('asphalt', cov.astype(np.uint8), 'u1')
-    if near_wall((ox, oy, ox + TILE, oy + TILE)):
-        a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); pk.add('extra', np.clip(bump(X, Y) * 50, 0, 255), 'u1')
+    lines = [tracks[q]['l'] for q in ttree.query(tile.buffer(3)) if not tracks[q]['bridge']]
+    if lines or near_wall((ox, oy, ox + TILE, oy + TILE)):
+        a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); high = bump(X, Y)
+        if lines:                                 # wheels feel the bed and, much softer, the rails of a crossing
+            g = unary_union(lines); shapely.prepare(g); on = shapely.dwithin(g, shapely.points(X, Y), 2.6); d, f = nearest_track(X[on], Y[on])
+            high = high.copy(); high[on] += (1 - f) * np.interp(d, [0, .55, .76, 1.0, 1.6, 2.6], [.15, .15, .24, .15, .12, 0]) + f * np.interp(d, [0, .55, .76, 1.05, 2.0], [.03, .04, .07, .04, 0])
+        pk.add('extra', np.clip(np.round(high * 50) if lines else high * 50, 0, 255), 'u1')
     if near_gorge((ox, oy, ox + TILE, oy + TILE)):
         a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); pk.add('cut', np.round(gorge(X, Y) * 20), 'u1')
     img = Image.new('L', (SUB, SUB), 0); dr = ImageDraw.Draw(img)
-    paint(dr, unary_union([road, FOOT, pl, pi, DIRT, wat] + cut + ([MUDS] if TOWN else [])).buffer(0.2), 1, 0, 2, 0)
+    paint(dr, unary_union([road, FOOT, pl, pi, DIRT, wat] + rest_).buffer(0.2), 1, 0, 2, 0)
     for b in bs: paint(dr, b['p'].buffer(0.6), 1, 1, 2, 0)
     pk.add('mask', np.asarray(img), 'u1')
     # buildings belong to the tile of their center
@@ -715,6 +897,15 @@ def make_tile(key, snap=False):
         c = np.array(w['l'].coords); dv = np.gradient(c, axis=0) if len(c) > 1 else c; dv /= np.maximum(np.linalg.norm(dv, axis=1), 1e-6)[:, None]
         y = w['y']
         info['decks'].append({'hw': round(w['hw'] + 0.4, 2), 'pts': [[round(a - ox, 2), round(float(h) + 0.03, 2), round(oy - b, 2), round(p, 3), round(q, 3)] for (a, b), h, (p, q) in zip(c, y, dv)]})
+    for w in [tracks[q] for q in ttree.query(big)]:
+        m = w['l'].interpolate(0.5, normalized=True)
+        if not w['bridge'] or not mine(m.x, m.y) or w['in'] and w['in']['l'].distance(m) < w['in']['hw'] - 1.5: continue
+        c = np.array(w['l'].coords); dv = np.gradient(c, axis=0); dv /= np.maximum(np.linalg.norm(dv, axis=1), 1e-6)[:, None]
+        if w['in']: h_ = np.interp(shapely.line_locate_point(w['in']['l'], shapely.points(c)), w['in']['s'], w['in']['y']) + 0.02      # between two bridges of a street
+        else: h_ = w['y'] + CURB + BED
+        info['decks'].append({'hw': 1.95, ('bare' if w['in'] else 'rail'): True, 'pts': [[round(a - ox, 2), round(float(h), 3), round(oy - b, 2), round(p, 3), round(q, 3)] for (a, b), h, (p, q) in zip(c, h_, dv)]})
+    if key in rail_segments: a = np.array(rail_segments[key]); pk.add('rails', np.stack([a[:, 0] - ox, a[:, 2], oy - a[:, 1], a[:, 3] - ox, a[:, 5], oy - a[:, 4], a[:, 6], -a[:, 7], a[:, 8], -a[:, 9], a[:, 10]], 1), '<f4')
+    if key in sleepers: a = np.array(sleepers[key]); pk.add('sleepers', np.stack([a[:, 0] - ox, a[:, 2], oy - a[:, 1], a[:, 3], a[:, 5], -a[:, 4], a[:, 6]], 1), '<f4')
     # parked cars
     cars_, car_y, taken = [], [], []; keep = unary_union([w['l'].intersection(big).buffer(2.4 if w['t']['highway'] == 'service' else 4.4) for w in ws if w['k'] == 'car' and not w['bridge']])
     for g in pk_near + own_near:
@@ -744,8 +935,18 @@ def make_tile(key, snap=False):
     if cars_: pk.add('cars', cars_, '<f4'); pk.add('car_y', car_y, '<f4')
     # trees: rows from the corrections, woods, single ones in the yards
     wd = unary_union([wood[q] for q in woodt.query(tile)]).intersection(tile) if len(woodt.query(tile)) else Polygon()
-    ban = unary_union([road.buffer(1.5), FOOT.buffer(0.9), pl.buffer(1), pi.buffer(1.5), DIRT.buffer(0.7), allb.buffer(4.5), fl, wat.buffer(1.5)] + [w['l'].buffer(w['hw'] + 2) for w in deck] + [c.buffer(1) for c in cut] + [Point(m['at']).buffer(m['clear']) for m in fix.get('monuments', [])] + ([MUDS.buffer(1)] if TOWN else [])); shapely.prepare(ban); shapely.prepare(wd)
+    ban = unary_union([road.buffer(1.5), FOOT.buffer(0.9), pl.buffer(1), pi.buffer(1.5), DIRT.buffer(0.7), allb.buffer(4.5), fl, wat.buffer(1.5)] + [w['l'].buffer(w['hw'] + 2) for w in deck] + [c.buffer(1) for c in cut] + [Point(m['at']).buffer(m['clear']) for m in fix.get('monuments', [])] + ([MUDS.buffer(1)] if TOWN else []) + ([BAL.buffer(1.5)] if not BAL.is_empty else [])); shapely.prepare(ban); shapely.prepare(wd)
+    # posts of traffic lights: the nearest free place outside the asphalt, a bit farther from the road or from the crossroads
+    sg, sat = [], []; open_ = shapely.difference(tile.buffer(30), unary_union([road.buffer(0.3), wat, allb.buffer(1)] + [b['p'].buffer(0.5) for b in bs])); shapely.prepare(open_)
+    for x, y, u, v, side, hw, veh, arm, man, g, clock in signals[key]:
+        for off, d in sorted(((o, d) for o in (0.7, 1.1, 1.7, 2.5, 3.5) for d in (0, 1.2, 2.5, 4, 6, 9)), key=lambda q: q[0] + q[1] * 0.6):
+            px_, py_ = x - u * d + v * side * (hw + off), y - v * d - u * side * (hw + off)
+            if open_.contains(Point(px_, py_)) and all(math.dist(q, (px_, py_)) > 0.6 for q in sat): break
+        else: continue
+        sat.append((px_, py_)); sg.append((px_ - ox, float(hy(px_, py_)) + CURB, oy - py_, math.atan2(-u, v), veh, arm + off if arm else 0, side if man else 0, g, clock))
+    if sg: pk.add('signals', sg, '<f4')
     tr, gr = [], {}
+    if sat: ban = unary_union([ban] + [Point(q).buffer(2.5) for q in sat]); shapely.prepare(ban)
     def plant(x, y, gap):
         ci, cj = int(x // 8), int(y // 8)
         if any(math.dist(q, (x, y)) < gap for i in range(-1, 2) for j in range(-1, 2) for q in gr.get((ci+i, cj+j), [])): return
@@ -767,7 +968,7 @@ def make_tile(key, snap=False):
     lv = []
     for x, y, a, h, hw in lamps[key]:
         q = Point(x, y)
-        if road.buffer(0.35).contains(q) or allb.distance(q) < 2 or wat.contains(q): continue
+        if road.buffer(0.35).contains(q) or allb.distance(q) < 2 or wat.contains(q) or any(math.dist((x, y), o) < 1.5 for o in sat): continue
         lv.append((x - ox, float(hy(x, y)) + CURB, oy - y, a, h))
     if lv: pk.add('lamps', lv, '<f4')
     # retaining walls and boxes
@@ -797,7 +998,7 @@ def make_tile(key, snap=False):
         for s in shapely.constrained_delaunay_triangles(q).geoms:
             s = list(orient(s, 1.0).exterior.coords)[:3]; tri([(x-ox, y1, oy-y) for x, y in (s[0], s[2], s[1])], top)
     g10 = 25; kinds = np.asarray(img)
-    rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))]
+    rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))] + [(p.simplify(0.8), (92, 87, 82, 255)) for p in polys(BAL.intersection(tile).buffer(-0.6))]
     for i in range(0, TILE, g10):
         for j in range(0, TILE, g10):
             a, b = ox + i, oy + j; inw_ = wd.contains(Point(a + 12, b + 12)); col = (58, 74, 34, 255) if inw_ else (84, 98, 50, 255)

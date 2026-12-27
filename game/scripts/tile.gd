@@ -91,6 +91,7 @@ func prepare(k: Vector2i, mats: Dictionary, shared: Dictionary) -> bool:
 	_buildings()
 	_street_things()
 	_decks()
+	_rails()
 	_cars()
 	_plants()
 	_raw = PackedByteArray()
@@ -438,9 +439,51 @@ func _street_things() -> void:
 		b.box("lamp", o + turn * Vector3(0, h + 0.13, 1.8), Vector3(0.22, 0.03, 0.6), Color.WHITE, turn)
 		_lamp_light(o + turn * Vector3(0, h + 0.05, 1.8), h * 2.6, 5.5)
 		_solid(body, o + Vector3.UP * 2, Vector3(0.2, 4, 0.2))
+	_signals(b, body)
 	if not b.is_empty():
 		_mesh(b.build(_mats))
 	parts.append(body)
+
+## Posts of traffic lights. The lenses are switched by signal.gdshader.
+func _signals(b: MeshBuilder, body: StaticBody3D) -> void:
+	var s := _floats("signals")
+	for i in range(0, s.size(), 9):
+		var o := Vector3(s[i], s[i + 1], s[i + 2])
+		var turn := Basis(Vector3.UP, s[i + 3])                # looks at the cars that come
+		var arm := s[i + 5]
+		var man := s[i + 6]
+		var clock := Color(0, s[i + 7], s[i + 8] / 255.0)
+		var high := 6.0 if arm > 0.0 else 3.5
+		b.tube("post", o + Vector3.DOWN * 0.3, o + Vector3.UP * high, 0.085 if arm > 0.0 else 0.06, 0.06, 8)
+		if s[i + 4] > 0.5:
+			_signal_head(b, o + turn * Vector3(0, 2.95, 0.18), turn, 3, 0, 0.3, clock)
+			if arm > 0.0:
+				# The post is to the right of the road, the cars see the arm go to the left of it.
+				var to := Vector3(-arm, 5.9, 0)
+				b.tube("post", o + Vector3.UP * 5.7, o + turn * to, 0.05, 0.035, 6)
+				_signal_head(b, o + turn * (to + Vector3(0.1, -0.25, 0.14)), turn, 3, 0, 0.3, clock)
+		if man != 0.0:
+			_signal_head(b, o + turn * Vector3(-0.18 * man, 2.35 if s[i + 4] < 0.5 else 2.15, 0), turn * Basis(Vector3.UP, -PI / 2 * man), 2, 3, 0.25, clock)
+		_solid(body, o + Vector3.UP * 1.7, Vector3(0.16, 3.4, 0.16))
+
+## A black box with lenses, one under another. `first` is the number of the upper lens in the shader.
+func _signal_head(b: MeshBuilder, at: Vector3, turn: Basis, count: int, first: int, step: float, clock: Color) -> void:
+	var w := step * 1.12
+	b.box("signal_box", at, Vector3(w, step * count + 0.06, 0.16), Color.WHITE, turn)
+	for k in count:
+		var c := at + turn * Vector3(0, step * ((count - 1) / 2.0 - k), 0.085)
+		var x := turn.x * step * 0.42
+		var y := Vector3.UP * step * 0.42
+		b.quad("signal", c - x - y, c + x - y, c + x + y, c - x + y, Color((first + k) / 8.0, clock.g, clock.b), Rect2(0, 0, 1, 1))
+		# A visor above the lens.
+		var z := turn.z * step * 0.55
+		var l := c - x * 1.12 + y * 0.35
+		var r := c + x * 1.12 + y * 0.35
+		var tl := c - x * 0.75 + y * 1.12
+		var tr := c + x * 0.75 + y * 1.12
+		for q: Array in [[tl, tr], [l, tl], [tr, r]]:
+			b.quad("signal_box", q[0], q[1], q[1] + z, q[0] + z)
+			b.quad("signal_box", q[1], q[0], q[0] + z, q[1] + z)
 
 func _decks() -> void:
 	if info["decks"].is_empty():
@@ -462,9 +505,9 @@ func _decks() -> void:
 			var h: Vector3 = e[1][0]
 			var down := Vector3.DOWN * 0.9
 			var rail := Vector3.UP * 0.85
-			b.quad("ground_street", a, c, g, h)
+			b.quad("ground_ballast" if d.has("rail") else "ground_street", a, c, g, h)
 			b.quad("plinth", a + down, h + down, g + down, c + down)
-			for w: Array in [[c, g], [h, a]]:
+			for w: Array in [[c, g], [h, a]] if not d.has("bare") else []:
 				b.quad("plinth", w[0] + down, w[1] + down, w[1] + rail, w[0] + rail)
 				b.quad("panel", w[1] - Vector3.UP * 0.05, w[0] - Vector3.UP * 0.05, w[0] + rail, w[1] + rail)
 				faces.append_array([w[0] + down, w[1] + down, w[1] + rail, w[0] + down, w[1] + rail, w[0] + rail])
@@ -483,6 +526,60 @@ func _decks() -> void:
 	var body := StaticBody3D.new()
 	body.add_child(cs)
 	parts.append(body)
+
+## Two rails, sleepers and the plates of crossings. How the wheels feel them is in the array "extra".
+func _rails() -> void:
+	var s := _floats("rails")
+	if not s.is_empty():
+		var b := MeshBuilder.new()
+		for i in range(0, s.size(), 11):
+			var a := Vector3(s[i], s[i + 1], s[i + 2])
+			var e := Vector3(s[i + 3], s[i + 4], s[i + 5])
+			var ra := Vector3(-s[i + 7], 0, s[i + 6])          # to the right of the track
+			var re := Vector3(-s[i + 9], 0, s[i + 8])
+			var kind := int(s[i + 10])
+			var deep := Vector3.DOWN * (0.17 if kind in [0, 2] else 0.06)
+			for x: float in [-0.76, 0.76]:
+				var al := a + ra * (x - 0.037)
+				var ar := a + ra * (x + 0.037)
+				var el := e + re * (x - 0.037)
+				var er := e + re * (x + 0.037)
+				b.quad("rail", al, ar, er, el)
+				b.quad("rust", ar + deep, er + deep, er, ar)
+				b.quad("rust", el + deep, al + deep, al, el)
+			if kind == 1 or kind == 2:
+				# Between the rails and beside them, a little lower than the rails. The outer plates go down to the ground.
+				var mat := "plinth" if kind == 1 else "planks"
+				var low := Vector3.DOWN * 0.012
+				var out := 2.0 if kind == 1 else 2.5
+				var down := Vector3.DOWN * (0.045 if kind == 1 else 0.29)
+				var parts_ := maxi(1, roundi(a.distance_to(e) / 1.0))
+				for k in parts_:
+					var p := a.lerp(e, float(k) / parts_) + low
+					var q := a.lerp(e, (k + 0.97) / parts_) + low
+					var rp := ra.lerp(re, float(k) / parts_)
+					var rq := ra.lerp(re, float(k + 1) / parts_)
+					var tint := Color.WHITE * _rng_tint(k + i)
+					b.quad(mat, p - rp * 0.68, p + rp * 0.68, q + rq * 0.68, q - rq * 0.68, tint)
+					b.quad(mat, p + rp * 0.82, p + rp * out + down, q + rq * out + down, q + rq * 0.82, tint)
+					b.quad(mat, p - rp * out + down, p - rp * 0.82, q - rq * 0.82, q - rq * out + down, tint)
+		_mesh(b.build(_mats), Transform3D.IDENTITY, false)
+	s = _floats("sleepers")
+	var groups := {}
+	for i in range(0, s.size(), 7):
+		var z := Vector3(s[i + 3], s[i + 4], s[i + 5]).normalized()
+		var x := Vector3.UP.cross(z).normalized()
+		var g := Vector3i(int(s[i] / 67.0), int(s[i + 2] / 67.0), int(s[i + 6]))
+		if not groups.has(g):
+			groups[g] = []
+		groups[g].append(Transform3D(Basis(x, z.cross(x), z), Vector3(s[i], s[i + 1], s[i + 2])))
+	for g: Vector3i in groups:
+		var b := MeshBuilder.new()
+		b.box("sleeper" if g.z == 1 else "plinth", Vector3(0, -0.08, 0), Vector3(2.7, 0.16, 0.26), Color.WHITE if g.z == 1 else Color(1.25, 1.22, 1.16))
+		_scatter(b.build(_mats), groups[g], 170.0, false)
+
+static func _rng_tint(i: int) -> float:
+	return 0.82 + 0.18 * fposmod(sin(i * 12.9898) * 43758.5453, 1.0)
 
 func _scatter(mesh: Mesh, list: Array, reach := 0.0, shadow := true, from := 0.0) -> void:
 	if list.is_empty():

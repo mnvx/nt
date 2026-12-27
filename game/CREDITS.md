@@ -5,4 +5,5 @@
 - `models/creta.glb`: "Hyundai Creta" by Nieve5677, CC BY 4.0, https://sketchfab.com/3d-models/hyundai-creta-f03d934f58064882ba3dd2d732519410. Changed in the same way, without textures.
 - `models/covered_car`, `sky/`, and the photo textures in `tex/`: Poly Haven, CC0. The sky files have a clamped sun disc.
 - `tex/leaves.png`, `tex/grass.png`, `tex/mural_*.png`, `tex/sign_22k1.png`, `tex/glazed_brick_*`, `tex/facade_*`, `tex/sign_5.png`, `tex/shop*.png`, `tex/terrazzo.png`, `tex/stair_tile.png`, `tex/stair_marks.png`, `tex/stair_words.png`, `tex/stele.png`, `tex/order.png`, `tex/old_paint.png`: generated for this project.
+- `sounds/`: computed for this project (proto/sounds.py), no recordings.
 - `data/`: made from OpenStreetMap, © OpenStreetMap contributors, ODbL (https://www.openstreetmap.org/copyright), and from AWS Terrain Tiles (https://github.com/tilezen/joerd/blob/master/docs/attribution.md).

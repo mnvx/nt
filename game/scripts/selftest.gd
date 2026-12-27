@@ -33,6 +33,17 @@ const CHEKHOV := [
 	["c_fountain", [28, 58, 2.2], [40, 64.5, 0.5], 1, 2],
 	["c_street", [66, -143, 2.0], [130, -252, 3], 1, 2],
 	["c_village", [-300, -250, 30], [-450, -350, 0], 1, 2],
+	["s_town", [2055, -850, 1.7], [2059, -833, 4.2], 1, 2],
+	["s_town2", [-291, 490, 1.7], [-284, 478, 2.4], 1, 2],
+	["s_simf", [2052, -862, 1.7], [2059, -825, 3.5], 2, 2],
+	["r_cross", [240, -441, 2.2], [247, -463, 0.2], 1, 2],
+	["r_close", [251, -458, 1.5], [245, -464, 0.0], 1, 2],
+	["r_side", [228, -462, 1.7], [250, -464, 0.0], 1, 2],
+	["r_track", [215, -462, 1.7], [190, -470, 0.3], 1, 2],
+	["r_above", [225, -440, 22], [250, -466, 0], 1, 2],
+	["r_cross2", [-645, -412, 2.0], [-650, -437, 0.2], 1, 2],
+	["r_yard", [-240, -430, 14], [-265, -460, 0], 1, 2],
+	["r_night", [240, -441, 2.2], [247, -463, 0.2], 2, 2],
 	["c_far", [30, -30, 80], [-900, 700, 0], 1, 2],
 ]
 
@@ -71,6 +82,14 @@ func _ready() -> void:
 		return
 	if OS.get_cmdline_user_args().has("--places"):
 		await _places(yard)
+		get_tree().quit()
+		return
+	if OS.get_cmdline_user_args().has("--sound"):
+		await _sound(yard)
+		get_tree().quit()
+		return
+	if OS.get_cmdline_user_args().has("--rails"):
+		await _crossings(yard)
 		get_tree().quit()
 		return
 	if OS.get_cmdline_user_args().has("--bridge"):
@@ -179,6 +198,15 @@ func _ready() -> void:
 		["mkad_day", [160, 1290, 12], [166, 1150, 2], 1, 2],
 		["far_day", [30, -30, 60], [900, -700, 0], 1, 2],
 		["far_night", [30, -30, 60], [900, -700, 0], 3, 2],
+		["s_near", [77, -417, 1.7], [68, -429, 2.6], 1, 2],
+		["s_top", [74, -440, 1.7], [68.5, -429.5, 2.4], 1, 2],
+		["s_wide", [693, -180, 1.7], [675, -180, 4], 1, 2],
+		["s_eve", [700, -181, 1.7], [672, -183, 3.5], 2, 2],
+		["t_cross", [1247, -3409, 2.2], [1255, -3392, 0.2], 1, 2],
+		["t_above", [1235, -3400, 25], [1260, -3390, 0], 1, 2],
+		["t_tram", [2787, -2660, 9], [2787, -2732, 2], 1, 2],
+		["t_canal", [3300, 3215, 22], [3341, 3300, 6], 1, 2],
+		["t_metro", [-268, -3090, 8], [-254, -3132, 4], 1, 2],
 		["home_max", [22, 13, 1.7], [-20, 4, 6], 2, 3],
 	]:
 		if only != "" and not only.split(",").has(s[0]):
@@ -253,6 +281,134 @@ func _drive(yard: Yard) -> void:
 	await _wait(3.0)
 	print("handbrake on slope: slid ", p.distance_to(car.global_position), " m")
 	_key(KEY_SPACE, false)
+
+## Drives each car with the sound on and writes what is heard to user://sound_<kind>.wav. Start it without --fixed-fps.
+func _sound(yard: Yard) -> void:
+	yard.add_sound()
+	var s: Node = yard.sound
+	await _wait(1.0)
+	var tape := AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, tape)
+	for c in yard.cars:
+		yard.walker.global_position = c.global_position + c.global_basis.x * 1.3 + Vector3.UP * 0.4
+		tape.set_recording_active(true)
+		var zero := Time.get_ticks_msec()
+		var note := func(what: String) -> void: print("sound %s %5.2f s %-9s %3.0f km/h gear %d rpm %4.0f shifts %d crashes %d squeal %.2f" % [c.kind, (Time.get_ticks_msec() - zero) / 1000.0, what, c.speed * 3.6, s.gear, s.rpm, s.shifts, s.crashes, db_to_linear(s._squeal.volume_db) if s._squeal.playing else 0.0])
+		yard.toggle_car()
+		note.call("sit")
+		await _wait(2.5)
+		note.call("idle")
+		c.global_transform = Yard.street_start()
+		c.linear_velocity = Vector3.ZERO
+		s._last = Vector3.ZERO
+		await _wait(0.8)
+		_key(KEY_W, true)
+		var gear: int = s.gear
+		for i in 900:
+			await get_tree().physics_frame
+			if i % 60 == 0:
+				yard.world.load_now(c.global_position)
+			if s.gear != gear:
+				gear = s.gear
+				note.call("shift")
+		_key(KEY_W, false)
+		note.call("gas off")
+		await _wait(0.5)
+		note.call("coast")
+		_key(KEY_S, true)
+		await _wait(0.7)
+		note.call("brake")
+		while c.speed > 0.6:
+			await get_tree().physics_frame
+		_key(KEY_S, false)
+		note.call("stands")
+		await _wait(0.6)
+		_key(KEY_G, true)
+		note.call("horn")
+		await _wait(0.8)
+		_key(KEY_G, false)
+		await _wait(0.4)
+		# Into the nearest wall: slowly, then fast.
+		for v: float in [2.0, 13.0]:
+			var o := c.global_position + Vector3.UP * 0.6
+			var best := {}
+			for r: float in [40.0, 90.0]:
+				for i in 24:
+					var d := Vector3(sin(i * TAU / 24), 0, cos(i * TAU / 24))
+					var ask := PhysicsRayQueryParameters3D.create(o, o + d * r)
+					ask.exclude = [c.get_rid()]
+					var hit := c.get_world_3d().direct_space_state.intersect_ray(ask)
+					if hit and absf(hit.normal.y) < 0.2 and hit.normal.dot(d) < -0.7 and (best.is_empty() or hit.position.distance_to(o) < best.position.distance_to(o)):
+						best = hit
+				if best:
+					break
+			if best.is_empty():
+				print("sound: no wall here")
+				break
+			var n: Vector3 = Vector3(best.normal.x, 0, best.normal.z).normalized()
+			var from: Vector3 = best.position + n * (3.4 + v * 0.35)
+			from.y = Yard.ground_y(from.x, from.z) + 0.05
+			c.global_transform = Transform3D(Basis(Vector3.UP, atan2(-n.x, -n.z)), from)
+			c.angular_velocity = Vector3.ZERO
+			c.linear_velocity = -n * v
+			s._last = c.linear_velocity
+			var had: int = s.crashes
+			for i in 240:
+				await get_tree().physics_frame
+				if s.crashes > had:
+					note.call("crash")
+					break
+			await _wait(2.0)
+		note.call("before out")
+		c.linear_velocity = Vector3.ZERO
+		await _wait(0.2)
+		yard.toggle_car()
+		note.call("out")
+		await _wait(1.2)
+		tape.set_recording_active(false)
+		tape.get_recording().save_to_wav("user://sound_%s.wav" % c.kind)
+		print("sound %s: got out %s, still sounding %s" % [c.kind, not yard.in_car, s.get_children().any(func(p: AudioStreamPlayer) -> bool: return p.playing)])
+
+## Places where a road crosses rails: [east, north, direction of the road].
+const CROSSINGS := {"chekhov": [[246.5, -462.6, 0.477, -0.879], [-649.2, -435.4, -0.166, -0.986]], "moscow": [[1254.2, -3393.7, 0.406, 0.914], [1872.4, -2772.2, -0.995, 0.103, -1]]}
+
+## Drives over every crossing slowly and fast, and once along the open track to the side: over the rails without a road.
+func _crossings(yard: Yard) -> void:
+	var car := yard.car
+	await _wait(1.0)
+	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
+	yard.toggle_car()
+	for q: Array in CROSSINGS[World.city]:
+		var d := Vector3(q[2], 0, -q[3]).normalized()
+		var o := Vector3(q[0], 0, -q[1])
+		yard.world.load_now(o)
+		for run: Array in [[10.0, 0.0], [40.0, 0.0], [70.0, 0.0], [15.0, 16.0]]:
+			var side := Vector3.UP.cross(d) * float(run[1]) * float(q[4] if q.size() > 4 else 1)
+			var from := o - d * (22.0 if run[1] == 0.0 else 9.0) + side
+			from.y = Yard.ground_y(from.x, from.z) + 0.45
+			car.global_transform = Transform3D(Basis(Vector3.UP, atan2(d.x, d.z)), from)
+			car.angular_velocity = Vector3.ZERO
+			car.linear_velocity = Vector3.ZERO
+			await _wait(0.6)
+			var v: float = run[0] / 3.6
+			car.linear_velocity = car.global_basis.z * v
+			var least := 999.0
+			var lean := 1.0
+			var jump := 0.0
+			var tilt := 0.0
+			var t := 0.0
+			_key(KEY_W, true)
+			while t < 12.0 and (car.global_position - from).dot(d) < (44.0 if run[1] == 0.0 else 18.0):
+				_key(KEY_W, car.speed < v)
+				await get_tree().physics_frame
+				t += get_physics_process_delta_time()
+				least = minf(least, car.speed)
+				lean = minf(lean, car.global_basis.y.y)
+				tilt = maxf(tilt, absf(car.angular_velocity.dot(car.global_basis.x)))
+				jump = maxf(jump, car.global_position.y - Yard.ground_y(car.global_position.x, car.global_position.z))
+			_key(KEY_W, false)
+			var gone := (car.global_position - from).dot(d)
+			print("rails (%.0f, %.0f) %s at %.0f km/h: %s, went %.0f m in %.1f s, slowest %.0f km/h, up %.3f, nods %.2f rad/s, highest over ground %.2f m" % [q[0], q[1], "crossing" if run[1] == 0.0 else "open track", run[0], "OK" if gone > 17.0 and lean > 0.85 else "ERROR", gone, t, least * 3.6, lean, tilt, jump])
 
 ## Flies over the map at 30 m/s and checks that the ground is always ready and frames stay short.
 func _stream(yard: Yard) -> void:
