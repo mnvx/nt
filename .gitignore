@@ -9,10 +9,6 @@
 /photos/
 /tmp/
 
-# Музыка, у каждого своя
-/music/*
-!/music/.gitkeep
-
 # Скачанные данные карты: proto/fetch.py
 /data/cache/
 
