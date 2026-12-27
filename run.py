@@ -98,11 +98,13 @@ def prepare():
     open(ready, 'w').close()
 
 def start(city, extra):
-    if not os.path.exists(map_file(city)): stop('Сначала выполни: make install' + suffix(city))
+    menu = city == 'moscow' and not extra      # make start начинает с меню, make start-<город> сразу в городе
+    ready = [f[:-5] for f in os.listdir(os.path.join(GAME, 'cities')) if f.endswith('.json') and os.path.exists(map_file(f[:-5]))]
+    if city not in ready and not (menu and ready): stop('Сначала выполни: make install' + suffix(city))
     engine()
     prepare()
     say('Запускаю. Первые секунды может подтормаживать.')
-    with open(os.path.join(GAME, 'run.log'), 'w') as log: code = subprocess.call([GODOT, '--path', GAME, '--', '--city=' + city] + extra, stdout=log, stderr=log)
+    with open(os.path.join(GAME, 'run.log'), 'w') as log: code = subprocess.call([GODOT, '--path', GAME, '--', '--city=' + city] + (['--menu'] if menu else extra), stdout=log, stderr=log)
     if code: stop('Игра закрылась с ошибкой, подробности: game/run.log')
 
 def main():

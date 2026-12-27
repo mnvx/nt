@@ -7,6 +7,7 @@ extends Node3D
 const TIMES := ["Утро", "День", "Вечер", "Ночь"]
 const QUALITY := ["", "1 Плавно", "2 Красиво", "3 Максимум"]
 
+var game: Game                     # has the menu
 var mats := {}
 var world := World.new()
 var env := Environment.new()
@@ -672,6 +673,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_ESCAPE:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				elif game:
+					game.menu.open()
 				else:
 					get_tree().quit()
 			KEY_1: set_quality(1)
@@ -863,5 +866,5 @@ func _measure(delta: float) -> void:
 	if in_car:
 		text += "\n%d км/ч" % roundi(absf(car.speed) * 3.6)
 	if show_help:
-		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nG — сигнал, C — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nN — карта города: клик переносит туда\nM — выключить или включить музыку\nH — спрятать подсказки, Esc дважды — выход"
+		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nG — сигнал, C — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nN — карта города: клик переносит туда\nM — выключить или включить музыку\nH — спрятать подсказки, Esc дважды — меню"
 	hud.text = text

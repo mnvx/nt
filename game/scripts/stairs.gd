@@ -44,6 +44,11 @@ static var all: Array[Stairs] = []     # in the scene now
 static var _meshes := {}
 static var _lock := Mutex.new()
 
+## Another city begins: its materials are new.
+static func forget() -> void:
+	all.clear()
+	_meshes.clear()
+
 var ground := 0.6                      # from the floor behind the door to the first floor with flats
 var level := 2.8
 var levels := 12

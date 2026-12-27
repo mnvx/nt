@@ -1,5 +1,6 @@
 {
 	"_comment": "Made by make city. style: soviet, desert or world. Places are [east, north] in meters from the center, angles are in radians: 0 looks south, counter-clockwise. Without cars, walker and street the next build of the map chooses them again.",
+	"title": "Дубай, DIFC",
 	"name": "Dubai International Financial Centre, Trade Centre 1, Trade Centre, Dubai, Dubai Emirate, United Arab Emirates",
 	"lat": 25.212826,
 	"lon": 55.277635,

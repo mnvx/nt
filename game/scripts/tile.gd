@@ -25,6 +25,10 @@ var _mats := {}
 var _rng := RandomNumberGenerator.new()
 var _shared := {}
 
+## Another city begins: its materials are new.
+static func forget() -> void:
+	_houses.clear()
+
 ## Reads a file of proto/world.py. Returns [info, bytes, offset of the arrays].
 static func open(path: String) -> Array:
 	var f := FileAccess.get_file_as_bytes(path)

@@ -12,6 +12,7 @@ const BUDGET_US := 2500         # main thread time per frame for adding things
 static var tiles := {}          # Vector2i -> Tile in the scene
 
 static var city := "moscow"     # game/cities/<name>.json and game/data/<name>
+static var wanted := ""         # the choice in the menu, it is stronger than the command line
 static var spec := {}           # what is in the first of them
 static var style := "soviet"    # soviet, desert or world: what the houses, the ground and the trees look like
 
@@ -34,6 +35,8 @@ static func choose_city() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--city="):
 			city = a.substr(7)
+	if wanted != "":
+		city = wanted
 	if not FileAccess.file_exists("res://cities/%s.json" % city):
 		push_error("No such city: " + city)
 		city = "moscow"
