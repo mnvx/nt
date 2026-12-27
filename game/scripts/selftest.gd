@@ -26,6 +26,15 @@ func _ready() -> void:
 		await _shop(yard)
 		get_tree().quit()
 		return
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--stairs"):
+			await _stairs(yard, int(a.get_slice("=", 1)) if a.contains("=") else 0)
+			get_tree().quit()
+			return
+	if only.begins_with("in_"):
+		await _rooms(yard, out, only)
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--places"):
 		await _places(yard)
 		get_tree().quit()
@@ -273,6 +282,144 @@ func _shop(yard: Yard) -> void:
 		var p := s.to_local(w.global_position)
 		print("shop %s: %s after %.1f s at (%.1f, %.2f, %.1f), doors %.2f" % [q[0], "OK" if Vector2(p.x - to.x, p.z - to.z).length() < 0.5 else "ERROR stuck", t, p.x, p.y, p.z, s.open])
 	print("shop doors after leaving: %.2f" % s.open)
+
+## Places near entrances, [east, north]: 33 k1, 22 k4, 22 k1, 15 k1, 35, a tower, 38 k1, 42, a house with 5 floors, rare shapes.
+const ENTRANCES := {"home": [-6, 9], "h224": [26, -236], "h221": [177, -240], "h15": [1019, 375], "vl35": [-57, -46], "tower": [265, -332], "vl38": [-231, -293], "vl42": [-225, -449],
+	"five": [-572, -1830], "mirror": [-4004, -1001], "left": [-3807, -831], "right": [-2681, -2185], "mirror_right": [-4008, -1683]}
+
+func _entrance(yard: Yard, name: String) -> Stairs:
+	var p := Vector3(ENTRANCES[name][0], 0, -ENTRANCES[name][1])
+	yard.world.load_now(p)
+	var best: Stairs = null
+	for s in Stairs.all:
+		var a := Vector2(s.global_position.x - p.x, s.global_position.z - p.z).length()
+		if best == null or a < Vector2(best.global_position.x - p.x, best.global_position.z - p.z).length():
+			best = s
+	return best
+
+## Opens a door with the key E, goes up to the last floor, down again and out.
+func _stairs(yard: Yard, number: int) -> void:
+	var name: String = ENTRANCES.keys()[number]
+	var w := yard.walker
+	var s := _entrance(yard, name)
+	var side := -1.0 if s.flip else 1.0
+	w.global_position = s.to_global(Vector3(0, 0.1, 2.0))
+	w.velocity = Vector3.ZERO
+	var fails := []
+	var go := func(x: float, z: float) -> bool:
+		if fails.size() > 4:
+			return false
+		var to := s.to_global(Vector3(x * side, 0, z))
+		var t := 0.0
+		for k: Key in [KEY_W, KEY_SHIFT]:
+			_key(k, true)
+		while t < 8.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var d := to - w.global_position
+			d.y = 0.0
+			if d.length() < 0.25:
+				return true
+			w.rotation.y = atan2(-d.x, -d.z)
+		var at := s.to_local(w.global_position)
+		fails.append(z)
+		print("stairs %s stopped at (%.2f, %.2f, %.2f) on the way to (%.2f, %.2f)" % [name, at.x, at.y, at.z, x * side, z])
+		return false
+	var used := OS.get_static_memory_usage()
+	while not s.is_ready():
+		await get_tree().physics_frame
+	# A shut door must hold.
+	await go.call(0.0, -1.5)
+	var p := s.to_local(w.global_position)
+	print("stairs %s: %s, door shut, z %.2f, y %.2f, floors %d, look %d" % [name, "OK" if p.z > 0.2 else "ERROR went through", p.z, p.y, s.levels, s.look])
+	yard.use()
+	for i in 150:
+		_key(KEY_W, false)
+		await get_tree().physics_frame
+	print("stairs %s: door %.2f, ready %s, %d staircases, %.1f MB more, %d meshes" % [name, s.open, s.is_ready(), Stairs.all.filter(func(q: Stairs) -> bool: return q.inside != null).size(), (OS.get_static_memory_usage() - used) / 1e6, Stairs._meshes.size()])
+	var bad := 0
+	var n := s._f.size()
+	for q: Array in [[0.0, -1.0], [0.0, -3.0], [0.0, -4.9]]:
+		if not await go.call(q[0], q[1]):
+			bad += 1
+	var log := ""
+	for i in range(0, n):
+		p = s.to_local(w.global_position)
+		log += "%.2f " % p.y
+		if absf(p.y - s._f[i]) > 0.1:
+			bad += 1
+			log += "(must be %.2f) " % s._f[i]
+		if i < n - 1:
+			for q: Array in [[0.3, s._start(i) - 0.7], [1.44, s._start(i) - 0.6], [1.44, -1.05], [0.0, -1.05], [0.0, -4.9]]:
+				if not await go.call(q[0], q[1]):
+					bad += 1
+	print("stairs %s up: %s, heights %s" % [name, "OK" if bad == 0 else "ERROR %d" % bad, log])
+	bad = 0
+	for i in range(n - 2, -1, -1):
+		for q: Array in [[0.0, -1.05], [1.44, -1.05], [1.44, s._start(i) - 0.6], [0.3, s._start(i) - 0.7], [0.0, -4.7]]:
+			if not await go.call(q[0], q[1]):
+				bad += 1
+	p = s.to_local(w.global_position)
+	print("stairs %s down: %s, y %.2f, door %.2f" % [name, "OK" if bad == 0 and absf(p.y - s._f[0]) < 0.1 else "ERROR %d" % bad, p.y, s.open])
+	await go.call(0.0, -0.9)
+	yard.use()
+	for i in 150:
+		_key(KEY_W, false)
+		await get_tree().physics_frame
+	var ok: bool = await go.call(0.0, 2.0)
+	ok = ok and await go.call(-0.3, 7.0)
+	p = s.to_local(w.global_position)
+	var back: bool = await go.call(0.0, 1.0)
+	print("stairs %s back to the door: %s" % [name, "OK" if back else "ERROR"])
+	await go.call(0.0, 7.0)
+	for i in 200:
+		await get_tree().physics_frame
+	print("stairs %s out: %s at z %.1f, y %.2f, door after leaving %.2f, visible %s" % [name, "OK" if ok else "ERROR", p.z, p.y, s.open, s.inside.visible])
+
+## Pictures inside entrances. Name: place, view, look (or -1), time. The camera is in the axes of the door.
+func _rooms(yard: Yard, out: String, only: String) -> void:
+	var views := {
+		"door": [Vector3(0.6, 1.5, 4.2), Vector3(0, 1.2, 0), 0], "lane": [Vector3(0.1, 1.66, -0.6), Vector3(0.1, 1.2, -4.0), 0],
+		"hall": [Vector3(-0.2, 1.66, -4.6), Vector3(1.2, 1.2, -7.0), 1], "p1": [Vector3(0.0, 1.6, -1.2), Vector3(0.1, 0.9, -5.0), 2],
+		"p2": [Vector3(1.0, 1.66, -5.6), Vector3(0.9, 1.2, -1.0), 1], "p3": [Vector3(0.1, 1.75, -4.0), Vector3(0.7, 0.2, -0.6), 1],
+		"window": [Vector3(0.0, 1.66, -1.6), Vector3(0.9, 1.2, 0.0), 2], "last": [Vector3(-0.3, 1.66, -6.2), Vector3(1.2, 0.8, -2.0), -1],
+		"first": [Vector3(-0.4, 1.66, -6.3), Vector3(1.3, 1.0, -2.5), 0],
+		"nook": [Vector3(-0.3, 1.6, -0.6), Vector3(1.4, 1.2, -1.7), 0], "out": [Vector3(0, 1.66, -3.2), Vector3(0, 1.4, 0), 0]}
+	for name in only.split(","):
+		var q := name.split("_")          # in_<place>_<view>_<look>_<time>
+		var s := _entrance(yard, q[1])
+		if q.size() > 3 and int(q[3]) >= 0:
+			s.look = int(q[3])
+			s._drop()
+		yard.set_time(int(q[4]) if q.size() > 4 else 1)
+		yard.set_quality(2)
+		get_viewport().disable_3d = true
+		yard.walker.active = false
+		yard.walker.global_position = s.to_global(Vector3(0, 0.1, 1.0))
+		while not s.is_ready():
+			await get_tree().physics_frame
+		s.set_physics_process(false)
+		s.inside.visible = true
+		if q[2] in ["door", "out"]:
+			s._leaf.rotation.y = -1.75
+		var v: Array = views[q[2]]
+		var up: float = [0.0, s._f[1] if v[2] == 1 else 0.0, s._m[0], s._f[-1]][v[2]]
+		var side := Vector3(-1 if s.flip else 1, 1, 1)
+		yard.cam.fov = 75.0
+		yard.cam.global_position = s.to_global((v[0] + Vector3.UP * up) * side)
+		yard.cam.look_at(s.to_global((v[1] + Vector3.UP * up) * side))
+		# A software renderer needs seconds for the city, and only two views show it.
+		get_viewport().disable_3d = false
+		if q[2] not in ["door", "out", "window"]:
+			for t: Tile in yard.world.tiles.values():
+				for n in t.get_children():
+					if n is Node3D and n != s:
+						n.visible = false
+		for i in 7:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [out, name])
+		print("saved ", name, " ", Time.get_ticks_msec())
+	print("rooms done")
 
 ## Loads 40 random places and compares the ground numbers with what a ray hits.
 func _places(yard: Yard) -> void:

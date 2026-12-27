@@ -43,9 +43,60 @@ var _accent := "accent"
 var _seam := "seam"
 var _frame := "frame"
 var _k := 1.0                     # width scale of the bays
+var _holes: Array[Array] = []     # doors: the middle of the threshold and the direction out. Walls leave a hole there
 
 static func entrance_x(section: int, length: float, sections: int) -> float:
 	return -length / 2 + length / sections * (section + 0.5)
+
+## The doors of a long house in its own axes. See the axes of a door in stairs.gd.
+static func long_door(section: int, length: float, depth: float, sections: int) -> Transform3D:
+	return Transform3D(Basis.IDENTITY, Vector3(entrance_x(section, length, sections) - 0.7, 0.49, depth / 2))
+
+## Door number `i` of a house with an outline: [place, floor of the flats above the door, how far the door stands from the wall, floors, painting].
+static func outline_door(d: Dictionary, i: int) -> Array:
+	var q: Array = d["doors"][i]
+	var n := Vector3(q[2], 0, -q[3])
+	var turn := Basis(Vector3.UP.cross(n), Vector3.UP, n)
+	var o := Vector3(q[0], d["y"], -q[1])
+	match d["style"]:
+		"series":
+			return [Transform3D(turn, o + turn.x * 3.5 + Vector3.UP * 0.22), PLINTH - 0.22, 0.175, int(d["levels"]), "mural_%d" % (_mural_of(d, o) % 4)]
+		"custom":
+			# The parts of the house have different heights.
+			var levels := int(d["levels"])
+			var least := INF
+			for part: Dictionary in d["parts"]:
+				for w: Dictionary in part["walls"]:
+					var a := Vector2(w["a"][0], w["a"][1])
+					var b := Vector2(w["b"][0], w["b"][1])
+					var at := Vector2(q[0], q[1])
+					var far := at.distance_to(Geometry2D.get_closest_point_to_segment(at, a, b))
+					if far < least:
+						least = far
+						levels = int(part["levels"])
+			return [Transform3D(turn, o + Vector3.UP * 0.3), d["ground"] - 0.3, 0.2, levels, ""]
+		"look":
+			return [Transform3D(turn, o + Vector3.UP * 0.3), d["ground"] - 0.3, 0.2, int(d["levels"]), ""]
+	return [Transform3D(turn, o + Vector3.UP * 0.3), PLINTH - 0.3, 0.2, int(d["levels"]), ""]
+
+## The entrances of 22 k1 have paintings in the order of the walls.
+static func _mural_of(d: Dictionary, at: Vector3) -> int:
+	var best := 0
+	var least := INF
+	var count := 0
+	for wall: Dictionary in d["walls"]:
+		var a := Vector3(wall["a"][0], at.y, -wall["a"][1])
+		var u := (Vector3(wall["b"][0], at.y, -wall["b"][1]) - a).normalized()
+		var x := 0.0
+		for bay: Array in wall["bays"]:
+			if bay[0] == "st":
+				var far := at.distance_to(a + u * (x + bay[1] / 2))
+				if far < least:
+					least = far
+					best = count
+				count += 1
+			x += bay[1]
+	return best
 
 static func build_long(materials: Dictionary, kit_name: String, length: float, depth: float, levels: int, sections: int, rng_seed: int) -> ArrayMesh:
 	var h := House.new()
@@ -62,6 +113,8 @@ func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: 
 	var x0 := -length / 2
 	var step := length / sections
 	var top := PLINTH + levels * _h
+	for s in sections:
+		_holes.append([long_door(s, length, depth, sections).origin, Vector3.BACK])
 	for level in levels:
 		var y := PLINTH + level * _h
 		for s in sections:
@@ -73,7 +126,16 @@ func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: 
 				var p := o + Vector3.UP.cross(side) * depth / 4 * i
 				_face(_wall, p, side, 0, 0, depth / 4, _h, 0, _tint())
 				_joints(p, side, depth / 4)
-	_b.box("plinth", Vector3(0, PLINTH / 2 - 2.5, 0), Vector3(length + 0.1, PLINTH + 5.0, depth + 0.1))
+	for q: Array in [[Vector3.BACK, length, depth], [Vector3.FORWARD, length, depth], [Vector3.RIGHT, depth, length], [Vector3.LEFT, depth, length]]:
+		var n: Vector3 = q[0]
+		_face("plinth", n * q[2] / 2 - Vector3.UP.cross(n) * (q[1] / 2 + 0.05) - Vector3.UP * 5.0, n, 0, 0, q[1] + 0.1, PLINTH + 5.0, 0.05)
+	# The top of the plinth is the floor of the niches. There is none above the entrances.
+	for z: float in [depth / 2 - 0.65, -depth / 2 + 0.65]:
+		var x := x0 - 0.05
+		for s in sections + 1:
+			var to := entrance_x(s, length, sections) - 1.7 if s < sections else length / 2 + 0.05
+			_b.quad("plinth", Vector3(x, PLINTH, z + 0.7), Vector3(to, PLINTH, z + 0.7), Vector3(to, PLINTH, z - 0.7), Vector3(x, PLINTH, z - 0.7))
+			x = to + 3.4
 	_b.box("roof", Vector3(0, top + 0.05, 0), Vector3(length, 0.1, depth))
 	for z: float in [-depth / 2, depth / 2]:
 		_b.box(_wall, Vector3(0, top + 0.3, z), Vector3(length + 0.2, 0.7, 0.25), Color(0.9, 0.9, 0.9))
@@ -147,6 +209,9 @@ func _custom(d: Dictionary) -> void:
 	var ground: float = d["ground"]
 	_h = d["level"]
 	_wall = "granite"
+	_find_doors(d)
+	for q: Array in d.get("doors", []):
+		_look_door("custom", Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
 	_frame = "dark"
 	for ring: Array in d["rings"]:
 		for i in ring.size():
@@ -205,6 +270,16 @@ func _shop(p: Vector3, n: Vector3, w: float, h: float) -> void:
 	_face(_wall, p, n, 0, 0, 0.5, h, 0, red)
 	_face(_wall, p, n, w - 0.5, 0, w, h, 0, red)
 	_face(_wall, p, n, 0.5, 2.9, w - 0.5, h, 0, red)
+	var u := Vector3.UP.cross(n)
+	for x: float in [0.5, w - 0.5]:            # the sides of the opening
+		var o := p + u * x + Vector3.UP * 0.15
+		var back := -n * 0.1
+		var up := Vector3.UP * 2.75
+		if x < 1.0:
+			_b.quad(_wall, o + back, o, o + up, o + back + up, red)
+			_b.quad(_wall, o, o + back, o + back + up, o + up, red)
+		else:
+			_b.quad(_wall, o, o + back, o + back + up, o + up, red)
 	_glazing(p, n, 0.5, 0.15, w - 0.5, 2.9, -0.1, maxi(2, roundi(w / 1.3)))
 
 ## Granite plates: thin dark lines every 0.6 m up and about every 0.9 m along the wall.
@@ -306,6 +381,9 @@ func _outline(d: Dictionary) -> void:
 			_h = 3.1
 			_wall = "brick" if style == "garage" else "panel_light"
 	var top := y0 + plinth + levels * _h
+	_find_doors(d)
+	for q: Array in d.get("doors", []):
+		_look_door("tower", Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
 	for ring: Array in d["rings"]:
 		for i in ring.size():
 			var a := Vector3(ring[i][0], 0, -ring[i][1])
@@ -332,9 +410,22 @@ func _outline(d: Dictionary) -> void:
 	for i in range(0, roof.size(), 3):
 		_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
 
+func _find_doors(d: Dictionary) -> void:
+	for i in d.get("doors", []).size():
+		var t: Transform3D = outline_door(d, i)[0]
+		_holes.append([t.origin, t.basis.z])
+
+## Is there a door in this piece of the wall?
+func _door_in(p: Vector3, n: Vector3, w: float) -> bool:
+	for q: Array in _holes:
+		var x: float = (q[0] - p).dot(Vector3.UP.cross(n))
+		if n.dot(q[1]) > 0.99 and absf((q[0] - p).dot(n)) < 0.6 and x > -1.5 and x < w + 1.5:
+			return true
+	return false
+
 func _outline_bay(style: String, p: Vector3, n: Vector3, w: float, level: int, k: int, count: int) -> void:
 	var tint := _tint()
-	if w < 2.2:
+	if w < 2.2 or (level == 0 and _door_in(p, n, w)):
 		_face(_wall, p, n, 0, 0, w, _h, 0, tint)
 		return
 	match style:
@@ -455,6 +546,22 @@ func _stair(p: Vector3, n: Vector3, w: float, level: int) -> void:
 
 func _face(mat: String, p: Vector3, n: Vector3, u0: float, v0: float, u1: float, v1: float, d: float, col := Color.WHITE) -> void:
 	var u := Vector3.UP.cross(n)
+	for q: Array in _holes:
+		if n.dot(q[1]) < 0.99 or absf((q[0] - p).dot(n)) > 0.6:
+			continue
+		var x: float = (q[0] - p).dot(u)
+		var y: float = q[0].y - p.y
+		var x0 := maxf(u0, x - Stairs.DOOR.x / 2)
+		var x1 := minf(u1, x + Stairs.DOOR.x / 2)
+		var y0 := maxf(v0, y)
+		var y1 := minf(v1, y + Stairs.DOOR.y)
+		if x1 - x0 < 0.001 or y1 - y0 < 0.001:
+			continue
+		# Up to four pieces around the hole.
+		for e: Array in [[u0, v0, x0, v1], [x1, v0, u1, v1], [x0, v0, x1, y0], [x0, y1, x1, v1]]:
+			if e[2] - e[0] > 0.001 and e[3] - e[1] > 0.001:
+				_face(mat, p, n, e[0], e[1], e[2], e[3], d, col)
+		return
 	var o := p + n * d
 	_b.quad(mat, o + u * u0 + Vector3.UP * v0, o + u * u1 + Vector3.UP * v0,
 		o + u * u1 + Vector3.UP * v1, o + u * u0 + Vector3.UP * v1, col)
@@ -538,9 +645,7 @@ func _entrance(x: float, z: float) -> void:
 	_b.box("white", Vector3(x, 3.15, z + 1.2), Vector3(3.8, 0.22, 2.6), Color(0.9, 0.9, 0.9))
 	for s: float in [-1.0, 1.0]:
 		_b.box(_accent, Vector3(x + s * 1.75, 1.8, z + 0.9), Vector3(0.14, 2.65, 1.8))
-	_b.box("door", Vector3(x - 0.35, 1.58, z + 0.17), Vector3(1.15, 2.15, 0.1))
-	_b.box("metal", Vector3(x + 0.12, 1.5, z + 0.25), Vector3(0.05, 0.4, 0.06))
-	_b.box("metal", Vector3(x + 0.6, 1.65, z + 0.17), Vector3(0.22, 0.32, 0.05))
+	_b.box("metal", Vector3(x + 0.2, 1.75, z + 0.17), Vector3(0.22, 0.32, 0.05))
 	_b.box("lamp", Vector3(x, 3.0, z + 1.2), Vector3(0.5, 0.06, 0.2))
 	_b.box("wood", Vector3(x + 3.2, 0.5, z + 1.4), Vector3(1.6, 0.06, 0.42))
 	for s: float in [-0.65, 0.65]:
@@ -555,6 +660,7 @@ func _series(d: Dictionary) -> void:
 	var low: float = d["low"] - 1.0
 	_accent = "accent"
 	_seam = "joint"
+	_find_doors(d)
 	var door := 0
 	for wall: Dictionary in d["walls"]:
 		var a := Vector3(wall["a"][0], 0, -wall["a"][1])
@@ -665,12 +771,15 @@ func _painted_entrance(p: Vector3, n: Vector3, index: int) -> void:
 		var c := Color.from_hsv(_rng.randf(), _rng.randf_range(0.2, 0.7), _rng.randf_range(0.5, 0.95))
 		put.call("frame", -1.0 + (i % 3) * 0.34, 1.84 - (i / 3) * 0.36, 1.645, Vector3(0.28, 0.3, 0.01), c)
 	# The painting with the door in it.
-	put.call("white", 3.5, 1.5, 0.08, Vector3(3.24, 2.6, 0.16))
 	var o := p + u * 1.9 + Vector3.UP * 0.22 + n * 0.17
-	_b.picture("mural_%d" % (index % 4), o, o + u * 3.2, o + u * 3.2 + Vector3.UP * 2.56, o + Vector3.UP * 2.56)
-	for e: Array in [[3.0, 1.27, 0.02, 2.1], [4.0, 1.27, 0.02, 2.1], [3.5, 2.32, 1.02, 0.02]]:
+	for e: Array in [[0.0, 0.0, 1.1, 2.56], [2.1, 0.0, 3.2, 2.56], [1.1, Stairs.DOOR.y, 2.1, 2.56]]:
+		var from: Vector3 = o + u * e[0] + Vector3.UP * e[1]
+		var right: Vector3 = u * (e[2] - e[0])
+		var up: Vector3 = Vector3.UP * (e[3] - e[1])
+		put.call("white", 1.9 + (e[0] + e[2]) / 2, 0.22 + (e[1] + e[3]) / 2, 0.08, Vector3(e[2] - e[0], e[3] - e[1], 0.16))
+		_b.quad("mural_%d" % (index % 4), from, from + right, from + right + up, from + up, Color.WHITE, Rect2(e[0] / 3.2, 1.0 - e[3] / 2.56, (e[2] - e[0]) / 3.2, (e[3] - e[1]) / 2.56))
+	for e: Array in [[2.99, 1.27, 0.02, 2.1], [4.01, 1.27, 0.02, 2.1], [3.5, 2.33, 1.04, 0.02]]:
 		put.call("joint", e[0], e[1], 0.175, Vector3(e[2], e[3], 0.02))
-	put.call("metal", 3.9, 1.25, 0.21, Vector3(0.04, 0.35, 0.05))
 	put.call("metal", 2.8, 1.6, 0.19, Vector3(0.16, 0.26, 0.05))
 	put.call("granite", 5.3, 1.5, 2.35, Vector3(0.12, 2.6, 0.12), blue)
 	put.call("lamp", 2.6, 2.77, 1.3, Vector3(0.5, 0.06, 0.2))
@@ -715,6 +824,8 @@ func _look(d: Dictionary) -> void:
 	_seam = "granite"
 	if look == "green":
 		_frame = "dark"
+	if look not in ["brick", "shop"]:
+		_find_doors(d)
 	var top := y0 + ground + levels * _h
 	var crown := {"p43": 0.9, "kope": 1.0, "green": 1.5, "brick": 0.0, "shop": 0.0}[look] as float
 	for w: Dictionary in d["walls"]:
@@ -785,6 +896,8 @@ func _look_bay(look: String, paint: String, kind: String, p: Vector3, n: Vector3
 	var u := Vector3.UP.cross(n)
 	var k := _rng.randf_range(0.95, 1.0)
 	var c := Color(col.r * k, col.g * k, col.b * k)
+	if level == 0 and look != "green" and _door_in(p, n, w):
+		kind = "x"
 	match kind:
 		"w1":
 			_window(p, n, w, 1.15, 1.6, c)
@@ -946,14 +1059,14 @@ func _street_floor(p: Vector3, n: Vector3, length: float, h: float, low: float) 
 
 func _look_door(look: String, p: Vector3, n: Vector3) -> void:
 	var u := Vector3.UP.cross(n)
-	var shell: Color = {"p43": LILAC, "kope": ASH, "green": Color(0.24, 0.25, 0.27)}[look]
+	var shell: Color = {"p43": LILAC, "kope": ASH, "green": Color(0.24, 0.25, 0.27), "tower": Color(0.6, 0.61, 0.6), "custom": Color(0.42, 0.13, 0.1)}[look]
 	_slab("plinth", p + Vector3.UP * 0.05 + n * 1.1, n, Vector3(3.0, 0.5, 2.2))
 	_slab("granite", p + Vector3.UP * 2.9 + n * 1.2, n, Vector3(3.3, 0.22, 2.4), shell)
 	for x: float in [-1.5, 1.5]:
 		_slab("granite", p + u * x + Vector3.UP * 1.55 + n * 0.9, n, Vector3(0.14, 2.6, 1.8), shell)
-	_slab("granite", p + Vector3.UP * 1.55 + n * 0.08, n, Vector3(2.9, 2.6, 0.16), shell * 0.9)
-	_slab("door", p + Vector3.UP * 1.35 + n * 0.18, n, Vector3(1.25, 2.1, 0.08))
-	_slab("metal", p + u * 0.42 + Vector3.UP * 1.3 + n * 0.26, n, Vector3(0.05, 0.4, 0.06))
+	for q: Array in [[-1.45, 0.28, -0.5, 2.85], [0.5, 0.28, 1.45, 2.85], [-0.5, 0.3 + Stairs.DOOR.y, 0.5, 2.85]]:
+		_slab("granite", p + u * (q[0] + q[2]) / 2 + Vector3.UP * (q[1] + q[3]) / 2 + n * 0.08, n, Vector3(q[2] - q[0], q[3] - q[1], 0.16), shell * 0.9)
+	_slab("metal", p + u * 0.8 + Vector3.UP * 1.6 + n * 0.18, n, Vector3(0.2, 0.3, 0.05))
 	_slab("lamp", p + Vector3.UP * 2.76 + n * 1.2, n, Vector3(0.5, 0.06, 0.2))
 
 ## The garage: blank red brick, on the street side two rows of narrow windows and gates.

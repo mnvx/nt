@@ -25,6 +25,7 @@ var cam_mode := 0
 var look := Vector2.ZERO
 var look_idle := 9.0
 var show_help := true
+var _watch := 0.0               # s, until the next look for staircases near the player
 var frame_times := PackedFloat32Array()
 var stats := ""
 var shot := false
@@ -174,6 +175,31 @@ func _make_materials() -> void:
 	mats["shop_line"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats["shop_line"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mats["shop_floor"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mats["cement"] = _tex("concrete_wall_008", Color(0.43, 0.43, 0.42), 1.7, 0.4)      # floors and steps of staircases
+	var bumps := NoiseTexture2D.new()          # plaster under the paint is never flat
+	bumps.seamless = true
+	bumps.as_normal_map = true
+	bumps.bump_strength = 2.0
+	bumps.generate_mipmaps = true
+	var waves := FastNoiseLite.new()
+	waves.frequency = 0.02
+	bumps.noise = waves
+	for k: Array in [["paint", 0.42], ["whitewash", 0.95]]:
+		mats[k[0]] = _mat(Color.WHITE, k[1])
+		mats[k[0]].normal_enabled = true
+		mats[k[0]].normal_texture = bumps
+		mats[k[0]].normal_scale = 0.35
+		mats[k[0]].uv1_scale = Vector3.ONE / 1.6
+		mats[k[0]].albedo_texture = load("res://tex/old_paint.png")
+	mats["marks"] = _mat(Color.WHITE, 0.85)      # scuffs, chips and writings on the walls of staircases
+	mats["marks"].albedo_texture = load("res://tex/stair_marks.png")
+	mats["marks"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mats["marks"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	for k: Array in [["terrazzo", 1.0, 0.22], ["stair_tile", 0.8, 0.3]]:
+		mats[k[0]] = _mat(Color.WHITE, k[2])
+		mats[k[0]].albedo_texture = load("res://tex/%s.png" % k[0])
+		mats[k[0]].uv1_scale = Vector3.ONE / k[1]
+		mats[k[0]].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mats["shine"] = _mat(Color.WHITE, 0.5)          # lamps and signs that are always on
 	mats["shine"].albedo_texture = null
 	mats["shine"].emission_enabled = true
@@ -558,7 +584,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_C: cam_mode = (cam_mode + 1) % 2
 			KEY_R: car.put_back()
 			KEY_H: show_help = not show_help
-			KEY_E: toggle_car()
+			KEY_E: use()
 
 ## Nobody leaves the map and nobody drives into a tile that is not ready yet.
 func _physics_process(delta: float) -> void:
@@ -616,6 +642,17 @@ func _way_out() -> Vector3:
 			return p
 	return first
 
+## The key E: a door of a house if it is closer than the cars, or a car.
+func use() -> void:
+	if not in_car:
+		var door := Stairs.door_near(walker.global_position)
+		if door:
+			var far := door.global_position.distance_to(walker.global_position)
+			if cars.all(func(c: Car) -> bool: return c.global_position.distance_to(walker.global_position) > far):
+				door.use()
+				return
+	toggle_car()
+
 func toggle_car() -> void:
 	if in_car:
 		if absf(car.speed) > 1.5:
@@ -651,6 +688,10 @@ func toggle_car() -> void:
 
 func _process(delta: float) -> void:
 	_measure(delta)
+	_watch -= delta
+	if _watch < 0.0 and not in_car:
+		_watch = 0.25
+		Stairs.watch(walker.global_position)
 	if not shot:
 		world.update(car.global_position if in_car else walker.global_position)
 	if shot:
@@ -712,5 +753,5 @@ func _measure(delta: float) -> void:
 	if in_car:
 		text += "\n%d км/ч" % roundi(absf(car.speed) * 3.6)
 	if show_help:
-		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти\nShift — бежать, пробел — прыжок или ручник\nC — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nH — спрятать подсказки, Esc дважды — выход"
+		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nC — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nH — спрятать подсказки, Esc дважды — выход"
 	hud.text = text

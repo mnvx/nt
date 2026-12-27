@@ -493,6 +493,43 @@ def look_house(b, p, s):
         doors.append((A + v * min(max(float((np.array([q.x, q.y]) - A) @ v), 1.6), L - 1.6), np.array([v[1], -v[0]])))
     return [(c[a], c[z], bays, col) for a, z, bays, col in out], doors
 
+def stairs_fit(p, at_, n):
+    """How to put a staircase behind a door: [mirrored, left wing, right wing] of the landings, or None if the house is too narrow.
+    The numbers repeat game/scripts/stairs.gd: the lane from the door, the flights to the right of it, the landings with doors behind them."""
+    u = np.array([-n[1], n[0]]); room = p.buffer(0.1, join_style='mitre')
+    if not room.contains(Point(at_ - n * 0.3)): return None
+    rect = lambda x0, x1, z0, z1: Polygon([at_ + u * x - n * z for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))])
+    for left, right in ((1, 1), (1, 0), (0, 1), (0, 0)):
+        for flip in (0, 1):
+            k = -1 if flip else 1
+            if room.contains(unary_union([rect(-0.85 * k, 2.25 * k, 0.0, 4.3), rect((-0.85 - 1.2 * left) * k, (2.25 + 1.2 * right) * k, 4.2, 6.9)])): return [flip, left, right]
+    return None
+
+def near_ent(p):
+    return [ent[i] for i in etree.query(p.buffer(1.2)) if p.exterior.distance(ent[i]) < 1.2]
+
+def tower_doors(b, q, near):
+    """Doors of a house that has no description: at the entrances of the map, or one in the middle of a long wall."""
+    c = list(q.exterior.coords); walls = []
+    for a, z in zip(c, c[1:]):
+        L = math.dist(a, z)
+        if L > 4.5: v = (np.array(z) - a) / L; walls.append((np.array(a), v, np.array([v[1], -v[0]]), L))
+    out, taken = [], []
+    def put(w, x):
+        a, v, n, L = w
+        for d in (0, 1, -1, 2, -2, 3, -3, 4.5, -4.5, 6, -6):
+            if not 1.7 <= x + d <= L - 1.7: continue
+            at_ = a + v * (x + d); f = stairs_fit(q, at_, n)
+            if f and q.exterior.distance(Point(at_ + n * 1.5)) > 1.4 and all(math.dist(at_, t) > 9 for t in taken): taken.append(at_); out.append((at_, n, f)); return
+    if not walls: return out
+    for e in near:
+        if any(math.dist((e.x, e.y), t) < 7 for t in taken): continue
+        w = min(walls, key=lambda w: LineString([w[0], w[0] + w[1] * w[3]]).distance(e)); put(w, float((np.array([e.x, e.y]) - w[0]) @ w[1]))
+    for w in sorted(walls, key=lambda w: -w[3]):
+        if out: break
+        put(w, w[3] / 2)
+    return out
+
 def style_of(b):
     t, p, lv, kind = b['t'], b['p'], b['lv'], b['t'].get('building')
     if lv >= 6: return 'tower', min(lv, 45)
@@ -586,22 +623,23 @@ def make_tile(key, snap=False):
         by = b['y'] if b['p'].area > 60 else float(hy(c.x, c.y)); q = orient(b['p'].simplify(0.25), 1.0)
         if not q.is_valid or q.is_empty or q.geom_type != 'Polygon': q = orient(b['p'], 1.0)
         rings = [[[round(x - ox, 2), round(y - oy, 2)] for x, y in list(r.coords)[:-1]] for r in [q.exterior] + list(q.interiors)]
+        pt_ = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]
         if str(b['id']) in fix.get('houses', {}):
             own_house, bl, vol = custom_house(b, ox, oy, by); info['blocks'] += bl; ys = [float(hy(*c)) for c in q.exterior.coords]
-            info['buildings'].append({'id': b['id'], 'style': 'custom', 'levels': b['lv'], 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': [], **own_house}); far += [(g, y0, y1, col, b['id']) for g, y0, y1, col in vol]; continue
+            info['buildings'].append({'id': b['id'], 'style': 'custom', 'levels': b['lv'], 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': [], **own_house, 'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, orient(b['p'], 1.0), near_ent(b['p']))]}); far += [(g, y0, y1, col, b['id']) for g, y0, y1, col in vol]; continue
         s = b.get('extra') or fix.get('looks', {}).get(str(b['id']))
         if s:
             ground, level, col = LOOKS[s['look']]; lv = s.get('levels', b['lv']) if s['look'] != 'brick' else 1; ys = [float(hy(*c)) for c in q.exterior.coords]; pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]; hw_, ds = look_house(b, b['p'], s)
             roof = [[round(z, 2) for z in (x - ox, y - oy)] for t in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(t, 1.0).exterior.coords)[:3]]; top = b.get('top', by + ground + lv * level)
             info['buildings'].append({'id': b['id'], 'style': 'look', 'look': s['look'], 'levels': lv, 'ground': ground, 'level': level if 'top' not in b else round(top - by, 2), 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof,
-                'walls': [{'a': pt(A), 'b': pt(Z), 'bays': bays, 'color': k} for A, Z, bays, k in hw_], 'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] for v, n in ds], **({'flat_top': round(top, 2)} if 'top' in b else {})})
+                'walls': [{'a': pt(A), 'b': pt(Z), 'bays': bays, 'color': k} for A, Z, bays, k in hw_], 'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + (stairs_fit(q, v, n) or []) for v, n in ds], **({'flat_top': round(top, 2)} if 'top' in b else {})})
             far.append((q, by - 3, top + 0.8, col, b['id'])); continue
         if 'walls' in b:
             s = fix['series'][str(b['id'])]; ys = [float(hy(*c)) for c in q.exterior.coords]; pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]
             roof = [[round(z, 2) for z in (x - ox, y - oy)] for t in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(t, 1.0).exterior.coords)[:3]]
             info['buildings'].append({'id': b['id'], 'style': 'series', 'levels': b['lv'], 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, 'arch': [s['arch_width'], s['arch_height']],
                 'walls': [{'a': pt(A), 'b': pt(Z), 'bays': bays, 'front': k == 'front'} for A, Z, bays, k in b['walls']], 'solid': [pt(A) + pt(Z) + [h] for A, Z, h in b['solid']],
-                'passages': [[pt(v) for v in list(g.exterior.coords)[:4]] for g in b['open']], 'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] for v, n in b['doors']]})
+                'passages': [[pt(v) for v in list(g.exterior.coords)[:4]] for g in b['open']], 'doors': [pt(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + (stairs_fit(b['p'].difference(unary_union(b['open'])), v + np.array([-n[1], n[0]]) * 3.5, n) or []) for v, n in b['doors']]})
             far.append((q, by - 3, by + 1.1 + b['lv'] * 2.8 + 0.6, tuple(s['color']), b['id'])); continue
         if 'front' in b:
             d, f, o, kit = b['front']; L, dep = b['mrr']
@@ -610,7 +648,7 @@ def make_tile(key, snap=False):
         else:
             st, lv = style_of(b); roof = [[round(z, 2) for z in (x - ox, y - oy)] for s in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(s, 1.0).exterior.coords)[:3]]
             ys = [float(hy(*c)) for c in q.exterior.coords]
-            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
+            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **({'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q))]} if st == 'tower' else {})}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
         far.append((q, by - 3, top, st, b['id']))
     # fences
     info['fences'] = []; stop = unary_union([road.buffer(0.4), allb.buffer(0.4), FOOT.buffer(0.2), wat]); fl = []

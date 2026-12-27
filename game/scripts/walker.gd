@@ -22,6 +22,8 @@ func _ready() -> void:
 	add_child(c)
 	floor_snap_length = 0.35
 	floor_max_angle = deg_to_rad(50)
+	wall_min_slide_angle = 0.0          # else a runner sticks to the corners of narrow staircases
+	floor_block_on_wall = false
 
 func _physics_process(delta: float) -> void:
 	if not active:

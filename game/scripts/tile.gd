@@ -205,31 +205,40 @@ func _buildings() -> void:
 			_houses[name] = mesh
 			_lock.unlock()
 		_mesh(mesh, t)
-		_solid(body, t.origin, Vector3(length, 120, depth), h["yaw"])
+		var doors: Array[Transform3D] = []
 		for s in sections:
 			var x := House.entrance_x(s, length, sections)
-			_solid(body, t * Vector3(x, 0.2, depth / 2 + 1.3), Vector3(3.6, 0.5, 2.4), h["yaw"])
-			_solid(body, t * Vector3(x, 0.05, depth / 2 + 2.7), Vector3(3.0, 0.3, 0.6), h["yaw"])
+			doors.append(t * House.long_door(s, length, depth, sections))
+			_porch(body, t * Transform3D(Basis.IDENTITY, Vector3(x, 0.49, depth / 2)), 3.6, 2.4)
+			_door(doors[s], int(h["id"]) * 8 + s, House.PLINTH - 0.49, 2.8, int(h["levels"]), 0.1)
 			_lamp_light(t * Vector3(x, 2.8, depth / 2 + 1.4), 7.0, 1.6)
+		# Four walls. People can go in through the doors.
+		var c := [Vector3(-length / 2, 0, depth / 2), Vector3(length / 2, 0, depth / 2), Vector3(length / 2, 0, -depth / 2), Vector3(-length / 2, 0, -depth / 2)]
+		for i in 4:
+			_wall_solid(body, t * c[i], t * c[(i + 1) % 4], 0.0, doors)
 	for d: Dictionary in info["buildings"]:
 		_mesh(House.build_outline(_mats, d))
+		var doors: Array[Transform3D] = []
+		if d.get("look", "") not in ["brick", "shop"]:
+			for i in d.get("doors", []).size():
+				var q: Array = House.outline_door(d, i)
+				var t: Transform3D = q[0]
+				doors.append(t)
+				_porch(body, t.translated_local(Vector3(-1.75, 0, 0)) if d["style"] == "series" else t, 7.5 if d["style"] == "series" else 3.0, 2.5 if d["style"] == "series" else 2.2)
+				_door(t, int(d["id"]) * 8 + i, q[1], d.get("level", 2.8), q[3], q[2], q[4], d["doors"][i].slice(4))
 		for q: Array in d.get("solid", []):
 			# The walls of a house with passages. The last number is where the wall starts above the ground.
 			var a := Vector3(q[0], d["y"], -q[1])
 			var u := Vector3(q[2], d["y"], -q[3]) - a
 			var up := 60.0 + float(q[4]) if q[4] > 0 else 0.0
-			_solid(body, a + u / 2 + u.normalized().cross(Vector3.DOWN) * 0.3 + Vector3.UP * up, Vector3(u.length(), 120, 0.6), atan2(-u.z, u.x))
-		for q: Array in d.get("doors", []):
+			_wall_solid(body, a, a + u, up, doors)
+		for q: Array in d.get("doors", []) if d["style"] == "series" else []:
 			var out := Vector3(q[2], 0, -q[3])
 			var o := Vector3(q[0], d["y"], -q[1]) + Vector3.UP.cross(out) * 1.7 + out * 1.3
 			_lamp_light(o + Vector3.UP * 2.7, 7.0, 1.6)
 		for q: Array in d.get("passages", []):
 			var mid := (Vector2(q[0][0], q[0][1]) + Vector2(q[2][0], q[2][1])) / 2
 			_lamp_light(Vector3(mid.x, d["y"] + d["arch"][1] - 0.15, -mid.y), 9.0, 2.0)
-		if d["style"] == "look":
-			for q: Array in d["doors"]:
-				var out := Vector3(q[2], 0, -q[3])
-				_solid(body, Vector3(q[0], d["y"] + 0.05, -q[1]) + out * 1.1, Vector3(3.0, 0.5, 2.2), atan2(out.x, out.z))
 		if d["style"] == "look" and d["look"] == "shop":
 			parts.append(Shop.make(_mats, d))
 		if d.has("flat_top"):
@@ -250,7 +259,7 @@ func _buildings() -> void:
 				var u := Vector3(c[0], d["y"], -c[1]) - a
 				# Thin walls just inside the outline.
 				var up: float = d["flat_top"] - d["y"] - 60.0 if d.has("flat_top") else 0.0
-				_solid(body, a + u / 2 + u.normalized().cross(Vector3.DOWN) * 0.3 + Vector3.UP * up, Vector3(u.length(), 120, 0.6), atan2(-u.z, u.x))
+				_wall_solid(body, a, a + u, up, doors)
 	for f: Dictionary in info["fences"]:
 		_fence(f, body)
 	if not info["blocks"].is_empty():
@@ -297,6 +306,67 @@ func _fence(f: Dictionary, body: StaticBody3D) -> void:
 			_solid(body, o + Vector3.UP * (high / 2 + 0.2), Vector3(w, high + 1.0, 0.2), yaw)
 	_mesh(b.build(_mats), Transform3D.IDENTITY, concrete).visibility_range_end = 400.0 if concrete else 130.0
 
+## A solid wall 120 m high along a side of a house, thin where it has doors: a staircase begins right behind them.
+func _wall_solid(body: StaticBody3D, a: Vector3, c: Vector3, up: float, doors: Array[Transform3D]) -> void:
+	var u := (c - a).normalized()
+	var back := u.cross(Vector3.DOWN)
+	var length := a.distance_to(c)
+	var yaw := atan2(-u.z, u.x)
+	var holes: Array[Vector2] = []             # along the wall, height
+	for t in doors:
+		var p := t.origin - a
+		if t.basis.x.dot(u) > 0.99 and absf(p.dot(back)) < 0.6 and p.dot(u) > 0.0 and p.dot(u) < length:
+			holes.append(Vector2(p.dot(u), p.y))
+	holes.sort()
+	var thick := 0.6 if holes.is_empty() else 0.35
+	var x := 0.0
+	for q: Vector2 in holes + ([Vector2(length + Stairs.DOOR.x / 2, 0)] as Array[Vector2]):
+		var to := q.x - Stairs.DOOR.x / 2
+		if to - x > 0.01:
+			_solid(body, a + u * (x + to) / 2 + back * thick / 2 + Vector3.UP * up, Vector3(to - x, 120, thick), yaw)
+		x = to + Stairs.DOOR.x
+	for q in holes:
+		_solid(body, a + u * q.x + back * thick / 2 + Vector3.UP * (q.y + Stairs.DOOR.y + 30), Vector3(Stairs.DOOR.x, 60, thick), yaw)
+		_solid(body, a + u * q.x + back * thick / 2 + Vector3.UP * (q.y - 5), Vector3(Stairs.DOOR.x, 10, thick), yaw)
+
+## The landing in front of a door is a hill, so that people can walk up from three sides.
+func _porch(body: StaticBody3D, t: Transform3D, wide: float, deep: float) -> void:
+	var points := PackedVector3Array()
+	for q: Array in [[0.0, 0.0], [-1.5, 2.8]]:
+		for x: float in [-wide / 2 - q[1], wide / 2 + q[1]]:
+			for z: float in [0.0, deep + q[1]]:
+				points.append(t * Vector3(x, q[0], z))
+				points.append(t * Vector3(x, -2.5, z))
+	var s := ConvexPolygonShape3D.new()
+	s.points = points
+	var c := CollisionShape3D.new()
+	c.shape = s
+	body.add_child(c)
+	# No grass on it.
+	for i in int(wide * 3) + 1:
+		for k in int(deep * 3) + 2:
+			var p := t * Vector3(-wide / 2 + i / 3.0, 0, k / 3.0)
+			var x := int(p.x * 2.0)
+			var z := int((p.z + SIZE) * 2.0)
+			if x >= 0 and x < 400 and z >= 0 and z < 400:
+				mask[z * 400 + x] = 1
+
+## `room` is what proto/world.py found out: [mirrored, left wing, right wing]. Without it the staircase has all its size.
+func _door(t: Transform3D, number: int, ground: float, level: float, levels: int, face: float, picture := "", room: Array = [0, 1, 1]) -> void:
+	var s := Stairs.new()
+	s.ground = ground
+	s.level = level
+	s.levels = levels
+	s.face = face
+	s.picture = picture
+	if room.is_empty() or levels < 2:
+		s.shut_for_good = true
+	else:
+		s.flip = room[0] > 0.5
+		s.wings = Vector2(room[1], room[2]) * Stairs.WING
+	s.setup(_mats, t, number)
+	parts.append(s)
+
 func _lamp_light(at: Vector3, reach: float, energy: float) -> void:
 	var l := SpotLight3D.new()
 	l.position = at
@@ -307,6 +377,7 @@ func _lamp_light(at: Vector3, reach: float, energy: float) -> void:
 	l.light_color = Color(1, 0.8, 0.55)
 	l.light_energy = energy
 	l.shadow_enabled = false
+	l.light_cull_mask = ~Stairs.LAYER          # it has no shadow, so it would light the staircase through the wall
 	l.distance_fade_enabled = true
 	l.distance_fade_begin = 90.0
 	l.distance_fade_length = 25.0
@@ -484,7 +555,7 @@ func _plants() -> void:
 	for i in 26000:
 		var x := _rng.randf() * SIZE
 		var z := _rng.randf() * SIZE
-		if mask[int(z * 2.0) * 400 + int(x * 2.0)] != 0:
+		if mask[mini(int(z * 2.0), 399) * 400 + mini(int(x * 2.0), 399)] != 0:
 			continue
 		var k := Vector2i(int(x / 20), int(z / 20))
 		if not cells.has(k):
