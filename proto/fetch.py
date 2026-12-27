@@ -15,6 +15,7 @@ bb = '%.5f,%.5f,%.5f,%.5f' % (LAT - R/KY, LON - R/KX, LAT + R/KY, LON + R/KX)
 Q = {
     'roads': 'way[highway];',
     'signals': 'node[highway=traffic_signals];node[highway=crossing][crossing=traffic_signals];node[highway=crossing]["crossing:signals"=yes];',
+    'stops': 'node[highway=bus_stop];nwr[public_transport=platform];nwr[amenity=shelter][shelter_type=public_transport];node[railway=tram_stop];rel[route~"^(bus|trolleybus|tram|share_taxi)$"];',
     'buildings': 'way[building];relation[building][type=multipolygon];node[entrance];',
     'areas': 'way[natural~"^(wood|water|scrub)$"];relation[natural~"^(wood|water)$"];way[landuse=forest];relation[landuse=forest];way[waterway~"^(river|stream|canal)$"];way[leisure~"^(playground|pitch|fitness_station|track)$"];way[amenity=parking];way[barrier~"^(fence|wall)$"];way[railway~"^(rail|tram)$"];',
 }

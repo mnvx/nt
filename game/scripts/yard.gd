@@ -179,12 +179,16 @@ func _make_materials() -> void:
 	mats["glazed_white"] = _tex("glazed_brick", Color(0.67, 0.69, 0.71), 1.0, 0.35)
 	mats["glazed_yellow"] = _tex("glazed_brick", Color(0.68, 0.63, 0.34), 1.0, 0.35)
 	mats["seam_yellow"] = _mat(Color(0.72, 0.7, 0.56), 0.9)
-	for k: String in ["mural_0", "mural_1", "mural_2", "mural_3", "sign_22k1", "sign_5"]:
+	for k: String in ["mural_0", "mural_1", "mural_2", "mural_3", "sign_22k1", "sign_5", "stop"]:
 		mats[k] = _mat(Color.WHITE, 0.6)
 		mats[k].albedo_texture = load("res://tex/%s.png" % k)
 	mats["sign_5"].emission_enabled = true          # the sign of the shop glows a little
 	mats["sign_5"].emission_texture = mats["sign_5"].albedo_texture
 	mats["sign_5"].emission_energy_multiplier = 0.35
+	mats["stop"].emission_enabled = true            # signs reflect the light at night
+	mats["stop"].emission_texture = mats["stop"].albedo_texture
+	mats["stop"].emission_energy_multiplier = 0.12
+	mats["stop"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mats["plain"] = _mat(Color.WHITE, 0.55)
 	mats["goods"] = _mat(Color.WHITE, 0.4)
 	mats["goods"].albedo_texture = load("res://tex/shop.png")

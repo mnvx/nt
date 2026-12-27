@@ -536,6 +536,71 @@ def make_signals():
     for p in posts: signals[tid(p[0], p[1])].append(p)
     say('traffic lights', len(posts), 'posts,', sum(p[6] for p in posts), 'for cars,', sum(p[8] for p in posts), 'for people, crossroads', len(size))
 make_signals()
+# --- Bus and tram stops. A stop has an edge point on its road, the direction out of the road and the direction of the traffic there
+STOPS = []
+def make_stops():
+    E = load('stops'); routes = defaultdict(set); lines_ = []; pts = []; roofs = []
+    for e in E:
+        t = e['tags']
+        if 'route' in t:
+            if not t.get('ref'): continue
+            for m in e['members']:
+                if m['type'] == 'node' and ('platform' in m['role'] or 'stop' in m['role']): routes[m['ref']].add(t['ref'])
+            for m in e['members']:
+                if m['type'] == 'way' and len([q for q in m.get('geometry', []) if q]) > 1: lines_.append((t['ref'], t['route'], LineString([loc(q) for q in m['geometry'] if q])))
+            continue
+        if e['type'] == 'node': p = loc(e)
+        elif 'bounds' in e: b = e['bounds']; p = loc({'lon': (b['minlon'] + b['maxlon']) / 2, 'lat': (b['minlat'] + b['maxlat']) / 2})
+        else: continue
+        if t.get('amenity') == 'shelter': roofs.append(p); continue
+        if any(k.startswith('disused') or k.startswith('abandoned') for k in t) or t.get('highway') == 'disused' or (t.get('train') == 'yes' or t.get('subway') == 'yes' or t.get('railway') == 'platform') and t.get('bus') != 'yes' and t.get('tram') != 'yes': continue
+        rank = (t.get('railway') == 'tram_stop') * 2 + (e['type'] != 'node') + (t.get('highway') != 'bus_stop') * 0.5
+        pts.append((rank, e['id'], p, t))
+    lt = STRtree([q[2] for q in lines_]); near = {}
+    for rank, id_, p, t in sorted(pts, key=lambda q: q[:2]):
+        tram = t.get('railway') == 'tram_stop' or t.get('tram') == 'yes' and t.get('bus') != 'yes' and t.get('highway') != 'bus_stop'; at = Point(p); name = t.get('name', '')
+        # the same stop drawn twice: a platform and a point, or a point on the rails
+        same = [s for s in STOPS if math.dist(s['p'], p) < (45 if rank >= 2 else 25 if rank >= 1 else 9) and (rank < 2 or s['name'] == name or math.dist(s['p'], p) < 20)]
+        if same:
+            for s in same[:1]: s['refs'] |= routes[id_]; s['name'] = s['name'] or name
+            continue
+        c = [(l.distance(at) + (9 if w['t']['highway'] == 'service' else 0) + (6 if w['t']['highway'].endswith('_link') else 0), k) for k in ctree.query(at.buffer(32)) for w in [cars[k]] for l in [w['l']] if not w['bridge'] and not w['t']['highway'].startswith('motorway')]
+        if tram: c += [(tracks[k]['l'].distance(at) - 1, -1 - k) for k in ttree.query(at.buffer(12)) if tracks[k]['tram'] and not tracks[k]['bridge']]
+        if not c or min(c)[0] > 40: near['no road'] = near.get('no road', 0) + 1; continue
+        k = min(c)[1]; w = cars[k] if k >= 0 else tracks[-1 - k]; l = w['l']; s = min(max(l.project(at), 0.5), max(l.length - 0.5, 0.5)); q = l.interpolate(s); a, b = l.interpolate(max(s - 1.5, 0)), l.interpolate(min(s + 1.5, l.length)); d = math.dist(a.coords[0], b.coords[0])
+        if d < 0.1: continue
+        u = ((b.x - a.x) / d, (b.y - a.y) / d); side = u[0] * (p[1] - q.y) - u[1] * (p[0] - q.x)          # above zero: to the left of the line
+        if abs(side) < 1.2: side = 1 if any(s_['name'] == name and s_['w'] is w and s_['side'] < 0 and math.dist(s_['p'], p) < 90 for s_ in STOPS) else -1     # drawn on the road itself
+        n = (-u[1], u[0]) if side > 0 else (u[1], -u[0]); o = w['t'].get('oneway')
+        go = u if o in ('yes', '1') else (-u[0], -u[1]) if o == '-1' or side > 0 else u
+        refs = set(routes[id_])
+        if not refs: refs = {lines_[k][0] for k in lt.query(q.buffer(9), predicate='intersects') if (lines_[k][1] == 'tram') == tram}
+        roof = t.get('shelter') == 'yes' or t.get('covered') == 'yes' or 'shelter' not in t and t.get('bench') == 'yes' or any(math.dist(r, p) < 20 for r in roofs)
+        STOPS.append({'id': id_, 'p': p, 'q': (q.x, q.y), 'n': n, 'u': go, 'hw': w['hw'], 'w': w, 'side': side, 'name': name, 'refs': refs, 'roof': roof, 'bench': t.get('bench') == 'yes', 'tram': tram})
+    say('stops', len(STOPS), 'with a roof', sum(s['roof'] for s in STOPS), 'with a name', sum(bool(s['name']) for s in STOPS), 'with routes', sum(bool(s['refs']) for s in STOPS), 'trams', sum(s['tram'] for s in STOPS), near)
+make_stops(); stopt = STRtree([Point(s['q']) for s in STOPS])
+order = lambda r: sorted(r, key=lambda s: (int(''.join(c for c in s if c.isdigit()) or 9999), s))
+def place_stops(tile, solid, foot):
+    """Finds a free place for every stop close to this tile: [(stop, middle of the place, shelter or not, sign)] and the pavements."""
+    out, pads = [], []
+    for k in stopt.query(tile.buffer(22)):
+        s = STOPS[k]; (x, y), n, u = s['q'], s['n'], s['u']; found = None
+        # x_ along the traffic, y_ out of the road
+        rect = lambda a0, a1, b0, b1: Polygon([(x + u[0] * a + n[0] * b, y + u[1] * a + n[1] * b) for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))])
+        spots = sorted((abs(d) * 0.35 + o + (0.01 if d > 0 else 0), d, s['hw'] + o) for d in (0, 3, -3, 6, -6, 9, -9, 13, -13, 18, -18) for o in np.arange(0.2, 9, 0.6))
+        if s['roof']:
+            best = 99
+            for cost, d, o in spots:
+                if cost >= best: break
+                if solid.intersects(rect(d - 3.3, d + 3.3, o + 0.1, o + 3.3)): continue
+                cost += 0.5 * rect(d - 2.3, d + 2.3, o + 1.5, o + 3.1).intersection(foot).area / 7 * 3
+                if cost < best: best, found = cost, (d, o, True)
+        if not found: found = next(((d, o, False) for cost, d, o in spots if not solid.intersects(rect(d - 1.7, d + 1.7, o + 0.1, o + 1.8))), None)
+        if not found: continue
+        d, o, roof = found; L, deep = (3.6, 3.4) if roof else (2.6, 1.9); pads.append(rect(d - L, d + L, o - 3.0, o + deep))
+        at = lambda a, b: (x + u[0] * (d + a) + n[0] * (o + b), y + u[1] * (d + a) + n[1] * (o + b)); out.append((s, at(0, 2.3 if roof else 1.35), roof, at(2.9 if roof else 1.3, 0.55), rect(d - 2.4, d + 2.4, o + 1.2, o + 3.3) if roof else rect(d - 1, d + 1.6, o + 0.3, o + 1.8)))
+    return out, pads
+
 wtree = STRtree([w['l'] for w in W]); ptree = STRtree(parks); woodt = STRtree(wood); watert = STRtree(water); playt = STRtree(play); pitcht = STRtree(pitch); streamt = STRtree(streams); bart = STRtree([b[1] for b in barrier]); railt = STRtree(rails)
 own = [Polygon(p['polygon'] if 'polygon' in p else [px(q) for q in p['polygon_px']]).buffer(0.8).buffer(-0.8) for p in fix.get('parking', [])]
 strips = [g for i, (p, g) in enumerate(zip(fix.get('parking', []), own)) if i > 1 or p.get('strip')]
@@ -793,6 +858,9 @@ def make_tile(key, snap=False):
     pi = unary_union([pitch[q] for q in pitcht.query(big)]).difference(unary_union([road, allb, wat, pl])).intersection(big)
     FOOT = FOOT.difference(pl); DIRT = unary_union(dirt + [r['l'].buffer(r['stream'] + 2.6).intersection(big) for r in RAVINE.values() if r['l'].intersects(big)]).difference(unary_union([road, FOOT, pl, pi, allb, wat])).intersection(big)
     if not BAL.is_empty: BAL = BAL.difference(unary_union([road, pl, pi])); pl, pi, DIRT = pl.difference(BAL), pi.difference(BAL), DIRT.difference(BAL)
+    solid = unary_union([road.buffer(0.05), wat, allb.buffer(0.6), pl, pi, BAL] + [Point(m['at']).buffer(m['clear']) for m in fix.get('monuments', [])] + [LineString([w['a'], w['b']]).buffer(0.5) for w in walls]); shapely.prepare(solid)
+    halts, pads = place_stops(tile, solid, FOOT)
+    if pads: FOOT = unary_union([FOOT, unary_union(pads).difference(unary_union([road, solid])).intersection(big).buffer(-0.05).buffer(0.05).difference(road)]); DIRT = DIRT.difference(FOOT)
     MUDS = RUT = Polygon(); G = {'grid_size': 0.01}; flat_ = lambda g: shapely.MultiPolygon(polys(g))         # many small shapes that touch each other need a grid
     if len(mudt.query(big)):
         MUDS = flat_(shapely.intersection(flat_(shapely.difference(shapely.union_all([MUD[q] for q in mudt.query(big)], **G), shapely.union_all([flat_(g) for g in (road, FOOT, pl, pi, allb.buffer(.5), wat)], **G), **G)), big, **G))
@@ -906,6 +974,9 @@ def make_tile(key, snap=False):
         info['decks'].append({'hw': 1.95, ('bare' if w['in'] else 'rail'): True, 'pts': [[round(a - ox, 2), round(float(h), 3), round(oy - b, 2), round(p, 3), round(q, 3)] for (a, b), h, (p, q) in zip(c, h_, dv)]})
     if key in rail_segments: a = np.array(rail_segments[key]); pk.add('rails', np.stack([a[:, 0] - ox, a[:, 2], oy - a[:, 1], a[:, 3] - ox, a[:, 5], oy - a[:, 4], a[:, 6], -a[:, 7], a[:, 8], -a[:, 9], a[:, 10]], 1), '<f4')
     if key in sleepers: a = np.array(sleepers[key]); pk.add('sleepers', np.stack([a[:, 0] - ox, a[:, 2], oy - a[:, 1], a[:, 3], a[:, 5], -a[:, 4], a[:, 6]], 1), '<f4')
+    info['stops'] = []
+    for s, (x, y), roof, (sx, sy), _ in halts:
+        if mine(x, y): info['stops'].append({'at': [round(x - ox, 2), round(float(hy(x, y)) + CURB, 2), round(oy - y, 2)], 'yaw': round(math.atan2(-s['n'][0], s['n'][1]), 4), 'sign': [round(sx - ox, 2), round(float(hy(sx, sy)) + CURB, 2), round(oy - sy, 2)], 'name': s['name'], 'refs': order(s['refs'])[:12], 'roof': roof, 'bench': s['bench'], 'tram': s['tram'], 'ahead': 1 if s['n'][0] * s['u'][1] - s['n'][1] * s['u'][0] > 0 else -1})
     # parked cars
     cars_, car_y, taken = [], [], []; keep = unary_union([w['l'].intersection(big).buffer(2.4 if w['t']['highway'] == 'service' else 4.4) for w in ws if w['k'] == 'car' and not w['bridge']])
     for g in pk_near + own_near:
@@ -937,7 +1008,7 @@ def make_tile(key, snap=False):
     wd = unary_union([wood[q] for q in woodt.query(tile)]).intersection(tile) if len(woodt.query(tile)) else Polygon()
     ban = unary_union([road.buffer(1.5), FOOT.buffer(0.9), pl.buffer(1), pi.buffer(1.5), DIRT.buffer(0.7), allb.buffer(4.5), fl, wat.buffer(1.5)] + [w['l'].buffer(w['hw'] + 2) for w in deck] + [c.buffer(1) for c in cut] + [Point(m['at']).buffer(m['clear']) for m in fix.get('monuments', [])] + ([MUDS.buffer(1)] if TOWN else []) + ([BAL.buffer(1.5)] if not BAL.is_empty else [])); shapely.prepare(ban); shapely.prepare(wd)
     # posts of traffic lights: the nearest free place outside the asphalt, a bit farther from the road or from the crossroads
-    sg, sat = [], []; open_ = shapely.difference(tile.buffer(30), unary_union([road.buffer(0.3), wat, allb.buffer(1)] + [b['p'].buffer(0.5) for b in bs])); shapely.prepare(open_)
+    sg, sat = [], []; open_ = shapely.difference(tile.buffer(30), unary_union([road.buffer(0.3), wat, allb.buffer(1)] + [b['p'].buffer(0.5) for b in bs] + [h[4].buffer(0.3) for h in halts])); shapely.prepare(open_)
     for x, y, u, v, side, hw, veh, arm, man, g, clock in signals[key]:
         for off, d in sorted(((o, d) for o in (0.7, 1.1, 1.7, 2.5, 3.5) for d in (0, 1.2, 2.5, 4, 6, 9)), key=lambda q: q[0] + q[1] * 0.6):
             px_, py_ = x - u * d + v * side * (hw + off), y - v * d - u * side * (hw + off)
@@ -946,6 +1017,7 @@ def make_tile(key, snap=False):
         sat.append((px_, py_)); sg.append((px_ - ox, float(hy(px_, py_)) + CURB, oy - py_, math.atan2(-u, v), veh, arm + off if arm else 0, side if man else 0, g, clock))
     if sg: pk.add('signals', sg, '<f4')
     tr, gr = [], {}
+    if halts: ban = unary_union([ban] + [h[4].buffer(1.6) for h in halts]); shapely.prepare(ban)
     if sat: ban = unary_union([ban] + [Point(q).buffer(2.5) for q in sat]); shapely.prepare(ban)
     def plant(x, y, gap):
         ci, cj = int(x // 8), int(y // 8)
@@ -968,7 +1040,7 @@ def make_tile(key, snap=False):
     lv = []
     for x, y, a, h, hw in lamps[key]:
         q = Point(x, y)
-        if road.buffer(0.35).contains(q) or allb.distance(q) < 2 or wat.contains(q) or any(math.dist((x, y), o) < 1.5 for o in sat): continue
+        if road.buffer(0.35).contains(q) or allb.distance(q) < 2 or wat.contains(q) or any(math.dist((x, y), o) < 1.5 for o in sat) or any(h[4].distance(q) < 0.5 for h in halts): continue
         lv.append((x - ox, float(hy(x, y)) + CURB, oy - y, a, h))
     if lv: pk.add('lamps', lv, '<f4')
     # retaining walls and boxes

@@ -440,6 +440,7 @@ func _street_things() -> void:
 		_lamp_light(o + turn * Vector3(0, h + 0.05, 1.8), h * 2.6, 5.5)
 		_solid(body, o + Vector3.UP * 2, Vector3(0.2, 4, 0.2))
 	_signals(b, body)
+	_stops(b, body)
 	if not b.is_empty():
 		_mesh(b.build(_mats))
 	parts.append(body)
@@ -484,6 +485,113 @@ func _signal_head(b: MeshBuilder, at: Vector3, turn: Basis, count: int, first: i
 		for q: Array in [[tl, tr], [l, tl], [tr, r]]:
 			b.quad("signal_box", q[0], q[1], q[1] + z, q[0] + z)
 			b.quad("signal_box", q[1], q[0], q[0] + z, q[1] + z)
+
+## Words that are made only when the tile is already in the game: a label can not be made in another thread.
+class Words extends Node3D:
+	var text := ""
+	var wide := 1.0                   # m, the letters get smaller if the text does not fit
+	var high := 0.2
+	var color := Color.WHITE
+
+	func _ready() -> void:
+		var l := Label3D.new()
+		l.text = text
+		l.font_size = 48
+		l.outline_size = 0
+		l.modulate = color
+		l.shaded = true
+		l.double_sided = false
+		var size := ThemeDB.fallback_font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, 48)
+		l.pixel_size = minf(wide / maxf(size.x, 1.0), high / maxf(size.y, 1.0))
+		l.visibility_range_end = 60.0
+		add_child(l)
+
+func _words(text: String, at: Vector3, turn: Basis, wide: float, high: float, color: Color) -> void:
+	if text == "":
+		return
+	var w := Words.new()
+	w.text = text
+	w.wide = wide
+	w.high = high
+	w.color = color
+	w.transform = Transform3D(turn, at)
+	parts.append(w)
+
+## Bus and tram stops: a sign with the routes and, where the map has it, a shelter. The local Z looks at the road.
+func _stops(b: MeshBuilder, body: StaticBody3D) -> void:
+	for d: Dictionary in info.get("stops", []):         # a map built before the stops has none
+		var o := Vector3(d["at"][0], d["at"][1], d["at"][2])
+		var yaw: float = d["yaw"]
+		var turn := Basis(Vector3.UP, yaw)
+		var p := func(x: float, y: float, z: float) -> Vector3: return o + turn * Vector3(x, y, z)
+		var name_: String = d["name"]
+		# The sign stands across the road, the same on both sides.
+		var s := Vector3(d["sign"][0], d["sign"][1], d["sign"][2])
+		b.tube("post", s + Vector3.DOWN * 0.3, s + Vector3.UP * 3.05, 0.035, 0.035, 6)
+		_solid(body, s + Vector3.UP * 1.5, Vector3(0.1, 3.0, 0.1))
+		var refs := ", ".join(d["refs"])
+		for k: float in [-1.0, 1.0]:
+			var face := turn * Basis(Vector3.UP, k * PI / 2)
+			var c := s + face.z * 0.05
+			var x := face.x * 0.3
+			b.quad("stop", c - x + Vector3.UP * 2.1, c + x + Vector3.UP * 2.1, c + x + Vector3.UP * 3.0, c - x + Vector3.UP * 3.0, Color.WHITE, Rect2(0.25 if d["tram"] else 0.0, 0, 0.25, 0.75))
+			b.quad("plain", c - x + Vector3.UP * 1.62, c + x + Vector3.UP * 1.62, c + x + Vector3.UP * 2.06, c - x + Vector3.UP * 2.06, Color(0.8, 0.8, 0.78))
+			_words(name_, c + face.z * 0.006 + Vector3.UP * 1.96, face, 0.54, 0.11, Color(0.04, 0.05, 0.08))
+			_words(refs, c + face.z * 0.006 + Vector3.UP * 1.76, face, 0.5, 0.2, Color(0.03, 0.12, 0.45))
+		var ahead: float = d["ahead"]
+		if not d["roof"]:
+			if d["bench"]:
+				_bench(b, body, p.call(ahead * -0.3, 0, -0.35), turn, 1.4)
+			continue
+		var town := World.city != "moscow"
+		var steel := "plain" if town else "metal"
+		var paint := Color(0.07, 0.17, 0.36) if town else Color(0.6, 0.62, 0.64)
+		for x: float in [-2.0, 2.0]:
+			for z: float in [-0.68, 0.62]:
+				b.box(steel, p.call(x, 1.1, z), Vector3(0.07, 2.9, 0.07), paint, turn)
+		b.box(steel, p.call(0, 2.56, 0.02), Vector3(4.5, 0.1, 1.85), paint, turn)
+		b.box("frame", p.call(0, 2.5, 0.02), Vector3(4.3, 0.03, 1.65), Color(0.75, 0.75, 0.75), turn)
+		# The board with the name along the edge of the roof.
+		b.box("plain", p.call(0, 2.72, 0.93), Vector3(3.6, 0.34, 0.05), Color(0.02, 0.09, 0.33), turn)
+		_words(name_ if name_ != "" else "Остановка", p.call(0, 2.72, 0.962), turn, 3.3, 0.25, Color(0.95, 0.95, 0.95))
+		var walls := [[Vector3(-2, 0, -0.68), Vector3(2, 0, -0.68)], [Vector3(-2, 0, 0.3), Vector3(-2, 0, -0.68)], [Vector3(2, 0, -0.68), Vector3(2, 0, 0.3)]]
+		for i in walls.size():
+			var e: Vector3 = o + turn * walls[i][0]
+			var f: Vector3 = o + turn * walls[i][1]
+			var side := (f - e).normalized().cross(Vector3.UP) * 0.02
+			if town:
+				b.quad("ribbed", e - side + Vector3.UP * 0.12, f - side + Vector3.UP * 0.12, f - side + Vector3.UP * 2.45, e - side + Vector3.UP * 2.45, Color(0.5, 0.6, 0.75))
+				b.quad("ribbed", f + side + Vector3.UP * 0.12, e + side + Vector3.UP * 0.12, e + side + Vector3.UP * 2.45, f + side + Vector3.UP * 2.45, Color(0.3, 0.42, 0.62))
+			else:
+				b.quad("clear", e + Vector3.UP * 0.2, f + Vector3.UP * 0.2, f + Vector3.UP * 2.35, e + Vector3.UP * 2.35)
+				for h: float in [0.17, 2.38]:
+					b.box(steel, (e + f) / 2 + Vector3.UP * h, Vector3(e.distance_to(f), 0.06, 0.05), paint, turn * Basis(Vector3.UP, 0.0 if i == 0 else PI / 2))
+			_solid(body, (e + f) / 2 + Vector3.UP * 1.25, Vector3(e.distance_to(f), 2.5, 0.08), yaw + (0.0 if i == 0 else PI / 2))
+		_solid(body, p.call(0, 2.6, 0), Vector3(4.5, 0.2, 1.85), yaw)
+		_bench(b, body, p.call(-0.35, 0, -0.38), turn, 2.4)
+		# A map of the routes on the back wall, a poster at the end away from the bus that comes, a bin.
+		var m: Vector3 = p.call(1.45, 1.55, -0.64)
+		var q := turn.x * 0.33
+		b.quad("stop", m - q - Vector3.UP * 0.44, m + q - Vector3.UP * 0.44, m + q + Vector3.UP * 0.44, m - q + Vector3.UP * 0.44, Color.WHITE, Rect2(0.5, 0, 0.25, 0.75))
+		if not town:
+			for k: float in [-1.0, 1.0]:
+				var c: Vector3 = p.call(ahead * -2.0 + k * 0.07, 1.3, -0.19)
+				var z := turn.z * -0.45 * k
+				b.quad("stop", c - z - Vector3.UP * 0.8, c + z - Vector3.UP * 0.8, c + z + Vector3.UP * 0.8, c - z + Vector3.UP * 0.8, Color.WHITE, Rect2(0.75, 0, 0.25, 1))
+			b.box(steel, p.call(ahead * -2.0, 1.3, -0.19), Vector3(0.12, 1.72, 1.0), paint * 0.6, turn)
+			b.box("lamp", p.call(0, 2.475, 0.1), Vector3(2.4, 0.03, 0.08), Color.WHITE, turn)
+			_lamp_light(p.call(0, 2.45, 0.15), 4.5, 1.6)
+		var bin: Vector3 = p.call(ahead * 2.55, 0, 0.35)
+		b.tube("dark", bin, bin + Vector3.UP * 0.75, 0.17, 0.2, 10)
+		b.tube("dark", bin + Vector3.UP * 0.6, bin + Vector3.UP * 0.601, 0.0, 0.19, 10)
+		_solid(body, bin + Vector3.UP * 0.37, Vector3(0.34, 0.75, 0.34))
+
+func _bench(b: MeshBuilder, body: StaticBody3D, at: Vector3, turn: Basis, long: float) -> void:
+	for z: float in [-0.13, 0.0, 0.13]:
+		b.box("wood", at + turn * Vector3(0, 0.45, z), Vector3(long, 0.04, 0.11), Color.WHITE, turn)
+	for x: float in [-0.4, 0.4]:
+		b.box("dark", at + turn * Vector3(x * long, 0.21, 0), Vector3(0.06, 0.44, 0.34), Color.WHITE, turn)
+	_solid(body, at + Vector3.UP * 0.235, Vector3(long, 0.47, 0.38), turn.get_euler().y)
 
 func _decks() -> void:
 	if info["decks"].is_empty():
