@@ -15,6 +15,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
+import bridges
 from city import CACHE as C, CITY, DATA, FIX as fix, LAT as LAT0, LON as LON0, ROOT, SPEC, arg
 
 T0 = time.time()
@@ -249,10 +250,16 @@ for w in cars:                                    # a small bridge that lies und
         if not any(key(q) in near_ for q in o['l'].coords): small.append(w); break
 for w in small: w['bridge'], w['layer'] = False, 0
 say('small bridges under big ones', len(small))
+sea_ = STRtree(water)
+def over_water(w):
+    """The water under a bridge and how high over it the bridge is. Wide rivers have ships."""
+    hit = [water[q] for q in sea_.query(w['l'], predicate='intersects')]; g = w['l'].intersection(unary_union(hit)) if hit else None
+    w['sail'] = (g, min(1.5 + g.length * 0.03, 12) + (3 if w['t'].get('bridge:structure') in ('cable-stayed', 'suspension') else 0)) if g is not None and g.length > 25 else None
+    return [w['sail']] if w['sail'] else []
 seeds = {}
 for w in cars:
     if not w['bridge']: continue
-    cross = []
+    cross = over_water(w)
     for q in tree.query(w['l'], predicate='crosses'):
         o = cars[q]
         if o['layer'] < w['layer'] and not (o['bridge'] and o['layer'] >= w['layer']): cross.append((w['l'].intersection(o['l']), 5.8 * (w['layer'] - max(o['layer'], 0)) + 5.8 * max(max(o['layer'], 0), 0)))
@@ -279,8 +286,8 @@ for w in tracks:
     c = [key(q) for q in w['l'].coords]
     for a, b in zip(c, c[1:]): d = math.dist(a, b); rgraph.setdefault(a, []).append((b, d)); rgraph.setdefault(b, []).append((a, d))
     if not w['bridge']: continue
-    cross = [w['l'].intersection(cars[q]['l']) for q in tree.query(w['l'], predicate='crosses') if not cars[q]['bridge']]
-    for q in w['l'].coords: seeds[key(q)] = max([6.3 - 0.02 * c.distance(Point(q)) for c in cross], default=0.6)
+    cross = [w['l'].intersection(cars[q]['l']) for q in tree.query(w['l'], predicate='crosses') if not cars[q]['bridge']]; cross = [(c, 6.3) for c in cross] + over_water(w)
+    for q in w['l'].coords: seeds[key(q)] = max(max([h - 0.02 * c.distance(Point(q)) for c, h in cross], default=0.6), 0)
 heap = [(-h, q) for q, h in seeds.items()]; heapq.heapify(heap)
 while heap:
     h, q = heapq.heappop(heap); h = -h
@@ -362,6 +369,7 @@ def join_decks(last):
             q = held.setdefault(key(c[k]), (f + k, i))
             if q[0] != f + k: rows.append(((f + k, q[0]), (1.0, -1.0), 0.0, 30.0)); group[root(i)] = root(q[1])
         P = shapely.points(c)
+        if w['sail']: least += [((f + int(k),), (1.0,), float(hill[k]) + 0.8 * w['sail'][1]) for k in np.flatnonzero(shapely.distance(w['sail'][0], P) < 1)]
         for o in (cars[q] for q in ctree.query(w['l'].buffer(w['hw'] + 8))):      # a road below, also one that goes along the bridge
             if o['bridge'] or o['layer'] >= w['layer'] or max(o['r']) > 0.3: continue
             for k in np.flatnonzero(shapely.distance(o['l'], P) < w['hw'] + o['hw']): g = float(bil(H, *c[k])); least.append(((f + int(k),), (1.0,), g + min(4.9, max(w['y0'][k] - g, 0.05))))
@@ -423,6 +431,19 @@ def join_decks(last):
         on = shapely.contains_xy(z, ax[i], ax[j]) & (np.interp(g, np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))], w['r']) > 0.3) & ~under[j, i]; top[j[on], i[on]] = np.inf
     top[pin] = np.inf; H = np.where(top < H, np.maximum(top, np.minimum(raw_h - 0.15, H)), H).astype(np.float32)      # never deeper than the real ground
 join_decks(False); join_decks(True)                # the first turn brings together bridges that were far from each other
+for w in tracks:                                  # rails on a bridge of a street lie on its level
+    if not w['bridge'] or not DECKS: continue
+    c = np.array(w['l'].coords); P = shapely.points(c); top = np.full(len(c), np.nan)
+    for o in (DECKS[q] for q in dtree.query(w['l'].buffer(12))):
+        q = shapely.line_locate_point(o['l'], P); d = shapely.get_coordinates(shapely.line_interpolate_point(o['l'], q + 2)) - shapely.get_coordinates(shapely.line_interpolate_point(o['l'], np.maximum(q - 2, 0)))
+        t = np.gradient(c, axis=0); same = np.abs((d * t).sum(1)) > 0.85 * np.hypot(*d.T) * np.hypot(*t.T)      # not a bridge that goes across, over or under the rails
+        on = (shapely.distance(o['l'], P) < o['hw'] + w['hw'] + 4) & same; y = deck_y(o, *c.T); top[on] = np.fmax(top[on], y[on])
+    ok = ~np.isnan(top)
+    if ok.mean() < 0.7: continue
+    s = w['s']; y = np.interp(s, s[ok], top[ok])
+    for k, d in ((0, s), (-1, s[-1] - s)):
+        if key(c[k]) in ground_ends: y = y + (float(bil(H, *c[k])) - y[k]) * np.clip(1 - d / 60, 0, 1)
+    w['y'] = y
 def deck_zone(area, over, grow=0.8):
     """Where bridges hang lower than this over the ground."""
     out = []
@@ -471,7 +492,7 @@ def deck_parts(w):
     below = unary_union([o['l'].buffer(o['hw'] + 1.2) for o in (cars[q] for q in ctree.query(zone.buffer(14))) if not o['bridge']] + [o['l'].buffer(o['hw'] + 1.2) for o in others] + [tracks[q]['l'].buffer(3) for q in railtree.query(zone)] if len(c) > 2 else [])
     for k in range(1, len(c) - 1, 2):
         g = float(bil(H, *c[k]))
-        if y[k] - g > 3.5 and not below.contains(Point(c[k])): piers.append((float(c[k][0]), float(c[k][1]), float(y[k]), g))
+        if y[k] - g > 3.5 and not below.contains(Point(c[k])) and not SPANS.contains(Point(c[k])): piers.append((float(c[k][0]), float(c[k][1]), float(y[k]), g))
     return walls_, piers, patch
 say('bridges', nb, 'highest %.1f m' % max(lift.values(), default=0))
 
@@ -509,6 +530,15 @@ for p in humps:
     j, i = cells(p, 15)
     if len(j): up[j, i] = np.maximum(up[j, i], 0.22 * np.exp(-((ax[i] - p.x) ** 2 + (ax[j] - p.y) ** 2) / 49))
 up[pin] = 0; H = (H + up).astype(np.float32)
+# --- What holds the bridges: cables, trusses, arches
+_low = unary_union([w['l'].buffer(w['hw'] + 2) for w in cars if not w['bridge'] and len(dtree.query(w['l'].buffer(30)))]) if DECKS else Polygon(); shapely.prepare(_low)
+HOLD, BODIES = bridges.build(load('bridges') if os.path.exists(f'{C}/osm5_bridges.json') else [], loc, area_of,
+    [{'l': w['l'], 'hw': w['hw'], 's': w['s'], 'top': w['y'] + (0 if w['k'] == 'car' else CURB + BED), 'car': w['k'] == 'car', 't': w['t']} for w in DECKS + [w for w in tracks if w['bridge'] and not w['in']]],
+    lambda x, y: float(bil(H, x, y)), lambda x, y: _low.contains(Point(x, y)))
+SPANS = unary_union([b['free'] for b in BODIES]) if BODIES else Polygon(); shapely.prepare(SPANS)
+holds = defaultdict(list)
+for q in HOLD: holds[(math.floor(q['at'][0] / TILE), math.floor(q['at'][1] / TILE))].append(q)
+say('bridges with a structure', ', '.join('%s %s %.0f m' % (b['kind'], b['name'], b['L']) for b in BODIES if b['parts']) or 'none')
 def sunk(w, s):
     """1 on a crossing with a road, 0 on the open track, smooth between them."""
     s = np.asarray(s, float); d = np.full(s.shape, 99.0)
@@ -1255,7 +1285,16 @@ def make_tile(key, snap=False):
         c = np.array(w['l'].coords); dv = np.gradient(c, axis=0); dv /= np.maximum(np.linalg.norm(dv, axis=1), 1e-6)[:, None]
         if w['in']: h_ = np.interp(shapely.line_locate_point(w['in']['l'], shapely.points(c)), w['in']['s'], w['in']['y']) + 0.02      # between two bridges of a street
         else: h_ = w['y'] + CURB + BED
-        for r in runs([(a, h, b, p, q) for (a, b), h, (p, q) in zip(c, h_, dv)]): info['decks'].append({'hw': 1.95, ('bare' if w['in'] else 'rail'): True, 'pts': [put(v) for v in r]})
+        for r in runs([(a, h, b, p, q) for (a, b), h, (p, q) in zip(c, h_, dv)]): info['decks'].append({'hw': 1.95, ('bare' if w['in'] else 'rail'): True, 'pts': [put(v) for v in r], **({'piers': []} if SPANS.contains(Point(r[len(r) // 2][0], r[len(r) // 2][2])) else {})})
+    PAINT_ = {'concrete': (188, 187, 182, 255), 'steel': (104, 112, 118, 255), 'cable': (214, 216, 216, 255)}; near_ = lambda q: (q[0] - ox, q[1], oy - q[2])
+    if holds[key]: pk.add('holds', [[list(PAINT_).index(q['kind']), *(v for c in f for v in near_(c))] for q in holds[key] for f in q['quads']], '<f4')
+    slabs = []                                    # the deck of a bridge between its roads
+    for b_ in BODIES:
+        if b_['fill'].is_empty or not b_['fill'].intersects(tile): continue
+        for g in polys(shapely.segmentize(b_['fill'].intersection(tile), 12)):
+            if g.area < 0.3: continue
+            for t in shapely.constrained_delaunay_triangles(g).geoms: slabs += [v for a, b in orient(t, 1.0).exterior.coords[:3] for v in near_((a, float(np.interp(b_['line'].project(Point(a, b)), b_['s'], b_['y'])) + 0.1, b))]
+    if slabs: pk.add('slabs', slabs, '<f4')
     if key in rail_segments: a = np.array(rail_segments[key]); pk.add('rails', np.stack([a[:, 0] - ox, a[:, 2], oy - a[:, 1], a[:, 3] - ox, a[:, 5], oy - a[:, 4], a[:, 6], -a[:, 7], a[:, 8], -a[:, 9], a[:, 10]], 1), '<f4')
     if key in sleepers: a = np.array(sleepers[key]); pk.add('sleepers', np.stack([a[:, 0] - ox, a[:, 2], oy - a[:, 1], a[:, 3], a[:, 5], -a[:, 4], a[:, 6]], 1), '<f4')
     info['stops'] = []
@@ -1375,6 +1414,9 @@ def make_tile(key, snap=False):
         q = shapely.segmentize(q, 25)
         for s in shapely.constrained_delaunay_triangles(q).geoms:
             s = list(orient(s, 1.0).exterior.coords)[:3]; tri([(x-ox, float(bil(H, x, y)) + 0.35, oy-y) for x, y in (s[0], s[2], s[1])], col)
+    for q in holds[key]:
+        for f in q['far']: quad(*(near_(c) for c in f), (168, 184, 200, 255) if q['kind'] == 'cable' else PAINT_[q['kind']])
+    for n_ in range(0, len(slabs), 9): tri([tuple(slabs[n_ + k:n_ + k + 3]) for k in (0, 3, 6)], (120, 120, 117, 255))
     for d in info['decks']:
         p = d['pts']
         for a, b in zip(p, p[1:]):

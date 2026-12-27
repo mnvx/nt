@@ -594,7 +594,9 @@ func _bench(b: MeshBuilder, body: StaticBody3D, at: Vector3, turn: Basis, long: 
 	_solid(body, at + Vector3.UP * 0.235, Vector3(long, 0.47, 0.38), turn.get_euler().y)
 
 func _decks() -> void:
-	if info["decks"].is_empty():
+	var holds := _floats("holds")
+	var slabs := _floats("slabs")
+	if info["decks"].is_empty() and holds.is_empty() and slabs.is_empty():
 		return
 	var b := MeshBuilder.new()
 	var faces := PackedVector3Array()
@@ -644,6 +646,24 @@ func _decks() -> void:
 			faces.append_array([k, n, m])
 		for q: Array in d.get("piers", []):
 			b.box("plinth", Vector3(q[0], (q[1] + q[3]) / 2 - 0.9, q[2]), Vector3(1.1, q[1] - q[3], 1.1))
+	# Pylons, cables, trusses and arches: what it is made of and four corners.
+	for i in range(0, holds.size(), 13):
+		var q: Array[Vector3] = []
+		for k in 4:
+			q.append(Vector3(holds[i + 1 + k * 3], holds[i + 2 + k * 3], holds[i + 3 + k * 3]))
+		var kind := int(holds[i])
+		b.quad(["panel_light", "steel", "frame"][kind], q[0], q[1], q[2], q[3])
+		if kind == 0:
+			faces.append_array([q[0], q[1], q[2], q[0], q[2], q[3]])
+	# The deck between the roads of a bridge.
+	for i in range(0, slabs.size(), 9):
+		var k := Vector3(slabs[i], slabs[i + 1], slabs[i + 2])
+		var m := Vector3(slabs[i + 3], slabs[i + 4], slabs[i + 5])
+		var n := Vector3(slabs[i + 6], slabs[i + 7], slabs[i + 8])
+		var down := Vector3.DOWN * 1.0
+		b.tri("panel", k, m, n)
+		b.tri("plinth", k + down, n + down, m + down)
+		faces.append_array([k, n, m])
 	_mesh(b.build(_mats))
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true

@@ -51,6 +51,7 @@ Q = {
     'stops': 'node[highway=bus_stop];nwr[public_transport=platform];nwr[amenity=shelter][shelter_type=public_transport];node[railway=tram_stop];rel[route~"^(bus|trolleybus|tram|share_taxi)$"];',
     'buildings': 'way[building];relation[building][type=multipolygon];node[entrance];',
     'areas': 'way[natural~"^(wood|water|scrub)$"];relation[natural~"^(wood|water)$"];way[landuse=forest];relation[landuse=forest];way[waterway~"^(river|stream|canal)$"];way[leisure~"^(playground|pitch|fitness_station|track)$"];way[amenity=parking];way[barrier~"^(fence|wall)$"];way[railway~"^(rail|tram)$"];',
+    'bridges': 'way["bridge:structure"];nwr[man_made=bridge];rel[type=bridge];nwr["bridge:support"];nwr[man_made=tower]["tower:type"~"suspension|pylon|bridge"];nwr["building:part"~"pylon|pier"];',      # what holds them: cables, trusses, arches, and where the pylons are
 }
 if 'style' in SPEC: Q['extra'] = 'way["building:part"]["building:part"!="no"];way[natural=coastline];'      # cities of make city: the real shapes of towers, the sea
 def osm(k):
