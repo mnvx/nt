@@ -72,6 +72,26 @@ static func sections_of(kit_name: String, length: float) -> int:
 static func entrance_x(section: int, length: float, sections: int) -> float:
 	return -length / 2 + length / sections * (section + 0.5)
 
+## What the flats of one entrance of a long house need, in the axes of its door: the depth of the house,
+## the ends of the section and the bays of both facades as [kind, x0, x1]. See Flat.
+static func flat_plan(kit_name: String, length: float, depth: float, sections: int, s: int) -> Dictionary:
+	var kit: Dictionary = KITS[kit_name]
+	var k: float = length / (kit.get("section", SECTION_W) * sections)
+	var step := length / sections
+	var x0 := -length / 2
+	var shift := entrance_x(s, length, sections) - 0.7
+	var front := []
+	var x := x0 + s * step
+	for bay: Array in kit["front"]:
+		front.append([bay[0], x - shift, x + bay[1] * k - shift])
+		x += bay[1] * k
+	var back := []
+	x = x0 + (s + 1) * step
+	for bay: Array in kit["back"]:
+		back.append([bay[0], x - bay[1] * k - shift, x - shift])
+		x -= bay[1] * k
+	return {"depth": depth, "x0": x0 + s * step - shift, "x1": x0 + (s + 1) * step - shift, "front": front, "back": back}
+
 ## The doors of a long house in its own axes. See the axes of a door in stairs.gd.
 static func long_door(section: int, length: float, depth: float, sections: int) -> Transform3D:
 	return Transform3D(Basis.IDENTITY, Vector3(entrance_x(section, length, sections) - 0.7, 0.49, depth / 2))

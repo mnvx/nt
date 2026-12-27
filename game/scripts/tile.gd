@@ -247,7 +247,8 @@ func _buildings() -> void:
 			var x := House.entrance_x(s, length, sections)
 			doors.append(t * House.long_door(s, length, depth, sections))
 			_porch(body, t * Transform3D(Basis.IDENTITY, Vector3(x, 0.49, depth / 2)), 3.6, 2.4)
-			_door(doors[s], int(h["id"]) * 8 + s, House.PLINTH - 0.49, 2.8, int(h["levels"]), 0.1)
+			var st := _door(doors[s], int(h["id"]) * 8 + s, House.PLINTH - 0.49, 2.8, int(h["levels"]), 0.1)
+			st.plan = House.flat_plan(h["kit"], length, depth, sections, s)
 			_lamp_light(t * Vector3(x, 2.8, depth / 2 + 1.4), 7.0, 1.6)
 		# Four walls. People can go in through the doors.
 		var c := [Vector3(-length / 2, 0, depth / 2), Vector3(length / 2, 0, depth / 2), Vector3(length / 2, 0, -depth / 2), Vector3(-length / 2, 0, -depth / 2)]
@@ -407,7 +408,7 @@ func _porch(body: StaticBody3D, t: Transform3D, wide: float, deep: float) -> voi
 				mask[z * 400 + x] = 1
 
 ## `room` is what proto/world.py found out: [mirrored, left wing, right wing]. Without it the staircase has all its size.
-func _door(t: Transform3D, number: int, ground: float, level: float, levels: int, face: float, picture := "", room: Array = [0, 1, 1, 1]) -> void:
+func _door(t: Transform3D, number: int, ground: float, level: float, levels: int, face: float, picture := "", room: Array = [0, 1, 1, 1]) -> Stairs:
 	var s := Stairs.new()
 	s.ground = ground
 	s.level = level
@@ -422,6 +423,7 @@ func _door(t: Transform3D, number: int, ground: float, level: float, levels: int
 		s.lift = room.size() > 3 and room[3] > 0.5          # maps made before the lifts have three numbers
 	s.setup(_mats, t, number)
 	parts.append(s)
+	return s
 
 func _lamp_light(at: Vector3, reach: float, energy: float) -> void:
 	var l := SpotLight3D.new()

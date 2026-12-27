@@ -74,6 +74,11 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--flat"):
+			var q := a.get_slice("=", 1).split(",") if a.contains("=") else PackedStringArray()
+			await _flat(yard, int(q[0]) if q.size() > 0 else ENTRANCES.keys().find("c9"), int(q[1]) if q.size() > 1 else 0)
+			get_tree().quit()
+			return
 		if a.begins_with("--lift"):
 			await _lift(yard, int(a.get_slice("=", 1)) if a.contains("=") else ENTRANCES.keys().find("c9"))
 			get_tree().quit()
@@ -598,6 +603,102 @@ func _stairs(yard: Yard, number: int) -> void:
 	for i in 200:
 		await get_tree().physics_frame
 	print("stairs %s out: %s at z %.1f, y %.2f, door after leaving %.2f, visible %s" % [name, "OK" if ok else "ERROR", p.z, p.y, s.open, s.inside.visible])
+
+## Goes into the entrance, opens a flat of the first landing (side: 0 left, 1 right, 2 and 3 in the back wall),
+## walks into every room and out again. --flat=<entrance>,<side>
+func _flat(yard: Yard, number: int, side: int) -> void:
+	var name: String = ENTRANCES.keys()[number]
+	var w := yard.walker
+	var s := _entrance(yard, name)
+	print("flat %s: plan %s, depth %.1f, flats %s" % [name, not s.plan.is_empty(), s.plan.get("depth", 0.0), s._flats()])
+	if s._flats():
+		print("flat %s: section %.1f .. %.1f, wings %s, front %s, back %s" % [name, s.plan["x0"], s.plan["x1"], s.wings, s.plan["front"], s.plan["back"]])
+	if not s._flats():
+		return
+	w.global_position = s.to_global(Vector3(0, 0.1, 2.0))
+	w.velocity = Vector3.ZERO
+	var fails := []
+	var go := func(x: float, z: float) -> bool:
+		var to := s.to_global(Vector3(x, 0, z))
+		var t := 0.0
+		_key(KEY_W, true)
+		while t < 10.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var d := to - w.global_position
+			d.y = 0.0
+			if d.length() < 0.2:
+				_key(KEY_W, false)
+				return true
+			w.rotation.y = atan2(-d.x, -d.z)
+		_key(KEY_W, false)
+		var at := s.to_local(w.global_position)
+		fails.append([x, z])
+		print("flat %s: stopped at (%.2f, %.2f, %.2f) on the way to (%.2f, %.2f)" % [name, at.x, at.y, at.z, x, z])
+		return false
+	var settle := func(seconds: float) -> void:
+		for i in int(seconds * Engine.physics_ticks_per_second):
+			await get_tree().physics_frame
+	while not s.is_ready():
+		await get_tree().physics_frame
+	await go.call(0.0, 0.8)
+	yard.use()
+	await settle.call(1.5)
+	for q: Array in [[0.0, -1.0], [0.0, -3.0], [0.0, -4.9]]:
+		await go.call(q[0], q[1])
+	var place := s._flat_place(side)
+	var at: Vector3 = place[0]
+	var out_dir: Vector3 = place[2]
+	await go.call(at.x + out_dir.x * 0.6, at.z + out_dir.z * 0.6)
+	var shut := s.to_local(w.global_position)
+	yard.use()
+	await settle.call(2.5)
+	print("flat %s door %d: open %.2f, made %s" % [name, side, s._flat_open.get(side, 0.0), s._flat_made.has(side)])
+	if not s._flat_made.has(side):
+		return
+	var f: Flat = s._flat_made[side]
+	print("flat %s rooms: %s" % [name, ", ".join(f.rooms.map(func(r: Array) -> String: return "%s %.1fx%.1f" % [r[6], r[1] - r[0], absf(r[3] - r[2])]))])
+	var entry := Vector2(at.x - out_dir.x * 0.8, at.z - out_dir.z * 0.8)
+	await go.call(entry.x, entry.y)
+	var hall: Array = f.rooms.filter(func(r: Array) -> bool: return r[6] == "hall")[0]
+	var hall_mid := Vector2((hall[0] + hall[1]) / 2, (hall[2] + hall[3]) / 2)
+	var reached := 0
+	print("flat %s inner doors: %d, open %d, theme %s" % [name, f._leaves.size(), f._leaves.filter(func(l: Array) -> bool: return l[4]).size(), f.theme])
+	for di in f.doors.size():
+		var d: Vector3 = f.doors[di]
+		# Every doorway is in a wall of the hall: stand in the hall before it, then go through to the other side.
+		var along_x := false
+		for r: Array in f.rooms:
+			if r[6] != "hall" and absf(d.x - r[0]) < 0.06 or r[6] != "hall" and absf(d.x - r[1]) < 0.06:
+				along_x = true
+		var before := Vector2(d.x, d.z)
+		var after := Vector2(d.x, d.z)
+		if along_x:                                     # a doorway in a wall across X
+			var k := signf(hall_mid.x - d.x)
+			before.x += k * 0.5
+			after.x -= k * 0.6
+		else:
+			var k := signf(hall_mid.y - d.z)
+			before.y += k * 0.5
+			after.y -= k * 0.8
+		var ok: bool = await go.call(before.x, before.y) if along_x else (await go.call(before.x, hall_mid.y) and await go.call(before.x, before.y))
+		var g := s.to_global(Vector3(after.x, 0, after.y)) - s.to_global(Vector3(before.x, 0, before.y))
+		w.rotation.y = atan2(-g.x, -g.z)                # look at the doorway
+		if not f._leaves[di][4]:                        # a shut door: E opens it
+			yard.use()
+			await settle.call(1.2)
+			if not f._leaves[di][4]:
+				var near := Flat.door_near(w.global_position, -w.global_basis.z)
+				print("flat %s: E did not open the door %d, the nearest is %s, the walker at %s" % [name, di, near[1] if not near.is_empty() else -1, s.to_local(w.global_position)])
+		ok = ok and await go.call(after.x, after.y)
+		var p := s.to_local(w.global_position)
+		if ok and absf(p.y - s._f[0]) < 0.15:
+			reached += 1
+		await go.call(before.x, before.y)
+	print("flat %s rooms reached: %d of %d, %s" % [name, reached, f.doors.size(), "OK" if reached == f.doors.size() else "ERROR"])
+	var out: bool = await go.call(entry.x, entry.y) and await go.call(at.x + out_dir.x * 0.8, at.z + out_dir.z * 0.8) and await go.call(0.7, -4.9) and await go.call(0.0, -3.0)
+	await settle.call(4.0)
+	print("flat %s out: %s, door after leaving %.2f, the closed door held at %.2f, %.2f" % [name, "OK" if out else "ERROR", s._flat_open.get(side, 0.0), shut.x, shut.z])
 
 ## Goes into the entrance, calls the lift, rides it to the last floor, goes out there, comes back and rides down.
 func _lift(yard: Yard, number: int) -> void:

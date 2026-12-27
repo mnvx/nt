@@ -40,6 +40,28 @@ func picture(mat: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> voi
 func tri(mat: String, a: Vector3, b: Vector3, c: Vector3, col := Color.WHITE) -> void:
 	quad(mat, a, b, c, c, col)
 
+## Mirrors everything across the plane x = 0, the front sides stay in front.
+func mirror_x() -> void:
+	for mat: String in _data:
+		var d: Array = _data[mat]
+		var v: PackedVector3Array = d[0]
+		var n: PackedVector3Array = d[1]
+		var t: PackedFloat32Array = d[2]
+		var idx: PackedInt32Array = d[5]
+		for i in v.size():
+			v[i].x = -v[i].x
+			n[i].x = -n[i].x
+			t[i * 4] = -t[i * 4]
+			t[i * 4 + 3] = -t[i * 4 + 3]
+		for i in range(0, idx.size(), 3):
+			var k := idx[i]
+			idx[i] = idx[i + 1]
+			idx[i + 1] = k
+		d[0] = v
+		d[1] = n
+		d[2] = t
+		d[5] = idx
+
 func is_empty() -> bool:
 	return _data.is_empty()
 

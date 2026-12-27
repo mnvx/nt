@@ -5,7 +5,7 @@ extends CanvasLayer
 
 enum {LAND, WOOD, WATER, RAIL, ROAD, HOUSE, DECK}
 
-const SEES := [170.0, 430.0]           # m from top to bottom of the small map: at a standstill and at speed
+const SEES := [510.0, 1290.0]          # m from top to bottom of the small map: at a standstill and at speed
 const FAST := 28.0                     # m/s
 const LOWER := 0.17                    # how much lower than the middle the player is, more is seen ahead
 const CLOSEST := 0.08                  # m in one pixel of the big map

@@ -761,6 +761,14 @@ func use() -> void:
 		if lift:
 			lift.press(walker.global_position)
 			return
+		var inner := Flat.door_near(walker.global_position, -walker.global_basis.z)
+		if not inner.is_empty():
+			inner[0].use(inner[1])
+			return
+		var flat := Stairs.flat_door_near(walker.global_position)
+		if not flat.is_empty():
+			flat[0].use_flat(flat[1])
+			return
 		var door := Stairs.door_near(walker.global_position)
 		if door:
 			var far := door.global_position.distance_to(walker.global_position)
