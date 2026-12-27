@@ -126,6 +126,10 @@ func _ready() -> void:
 		await _map(yard, out)
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("--roads"):
+		await _roads(yard, out, only)
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--look"):
 		await _look(yard, out, only)
 		get_tree().quit()
@@ -776,6 +780,7 @@ func _wild(yard: Yard) -> void:
 	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
 	yard.toggle_car()
 	car.global_transform = Yard.street_start()
+	var yard_start := car.global_position
 	var over := 0
 	var worst := 0.0
 	var fastest := 0.0
@@ -801,6 +806,7 @@ func _wild(yard: Yard) -> void:
 			over += 1
 			print("wild ROLLED OVER at %d,%d, %.0f km/h, turn %d" % [car.global_position.x, -car.global_position.z, before * 3.6, turn])
 		if top > 60.0 or stuck > 2.0:
+			yard.world.load_now(yard_start)          # without the ground there the car would fall to nowhere
 			car.global_transform = Yard.street_start()
 			car.linear_velocity = Vector3.ZERO
 			car.angular_velocity = Vector3.ZERO
@@ -1048,3 +1054,102 @@ func _map(yard: Yard, out: String) -> void:
 				yard.update_camera(0.05)
 			await save.call("m_jump%d" % i)
 	print("jumps: %d, bad: %d, the longest %d ms" % [count, bad, slowest])
+
+## Drives a straight piece of every kind of road in the tiles on the disk and measures how it shakes the car.
+## With a window it also saves pictures: from behind the wheel and from above. --only=soil,gravel... --kmh=40
+func _roads(yard: Yard, out: String, only: String) -> void:
+	var car := yard.car
+	var kmh := 40.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--kmh="):
+			kmh = float(a.substr(6))
+	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
+	yard.toggle_car()
+	var names := ["asphalt", "soil", "gravel", "slabs", "sett", "ruts"]
+	var runs := {}
+	for k: Vector2i in yard.world.known.keys():
+		if runs.size() == names.size():
+			break
+		var t := Tile.new()
+		if t.read(k):
+			for n in names.size():
+				if not runs.has(n) and (only == "" or only.split(",").has(names[n])):
+					var r := _straight(t, n)
+					if not r.is_empty():
+						runs[n] = r
+		t.free()
+	for n: int in runs:
+		var from: Vector3 = runs[n][0]
+		var way: Vector3 = runs[n][1]
+		yard.world.load_now(from)
+		from.y = World.ground_y(from.x, from.z) + 0.25
+		car.global_transform = Transform3D(Basis.looking_at(-way), from)
+		car.linear_velocity = way * kmh / 3.6
+		car.angular_velocity = Vector3.ZERO
+		car.driven = true
+		var knocks := car.knocks
+		get_viewport().disable_3d = true          # only the physics is needed here
+		var sum := 0.0
+		var peak := 0.0
+		var lean := 0.0
+		var air := 0
+		var ticks := 0
+		var last := car.linear_velocity
+		var kinds := {}
+		var spin := 0.0
+		while from.distance_to(car.global_position) < runs[n][2] - 4.0 and ticks < 1200:
+			_key(KEY_W, car.speed * 3.6 < kmh)
+			await get_tree().physics_frame
+			ticks += 1
+			if ticks > 40:
+				var a := absf(car.linear_velocity.y - last.y) * Engine.physics_ticks_per_second
+				sum += a * a
+				peak = maxf(peak, a)
+				lean = maxf(lean, _lean(car))
+				spin += Vector2(car.angular_velocity.x, car.angular_velocity.z).length_squared()
+				kinds[names[car.pave]] = kinds.get(names[car.pave], 0) + 1
+				if car._wheels.all(func(w: VehicleWheel3D) -> bool: return not w.is_in_contact()):
+					air += 1
+			last = car.linear_velocity
+		_key(KEY_W, false)
+		var c := maxi(ticks - 40, 1)
+		print("road %-8s at %d,%d %.0f m, %.0f km/h: shake %.2f m/s2, peak %.1f, rocking %.3f rad/s, lean %.1f, knocks %d, in the air %.0f%%, camera %.2f, under the wheels %s" % [names[n], from.x, -from.z, runs[n][2], car.speed * 3.6, sqrt(sum / c), peak, sqrt(spin / c), lean, car.knocks - knocks, 100.0 * air / c, car.shake, kinds])
+		if DisplayServer.get_name() == "headless":
+			continue
+		car.global_transform = Transform3D(Basis.looking_at(-way), from + way * 6.0)
+		car.linear_velocity = Vector3.ZERO
+		car.angular_velocity = Vector3.ZERO
+		await _wait(0.4)
+		get_viewport().disable_3d = false
+		yard.set_time(1)
+		for shot: Array in [["low", way * -5.0 + Vector3.UP * 2.2, way * 9.0], ["top", way * 4.0 + Vector3.UP * 13.0, way * 14.0]]:
+			yard.cam.global_position = car.global_position + shot[1]
+			yard.cam.look_at(car.global_position + shot[2])
+			for i in 5:
+				await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("%s/road_%s_%s_%s.png" % [out, World.city, names[n], shot[0]])
+
+## A straight piece of a road of this kind in a tile: [start, direction, length], or [].
+func _straight(t: Tile, kind: int) -> Array:
+	var fits := func(p: Vector2) -> bool:
+		if p.x < 1.0 or p.y < 1.0 or p.x > 199.0 or p.y > 199.0:
+			return false
+		var i := roundi(p.x * 2.0) + roundi(p.y * 2.0) * Tile.SUB
+		var v: int = t.pave[i] if not t.pave.is_empty() else 0
+		return not t.asphalt.is_empty() and t.asphalt[i] > 200 and (v == kind or kind == Tile.Pave.SOIL and v == Tile.Pave.RUTS)
+	var best := []
+	if kind != 0 and (t.pave.is_empty() or not t.pave.has(kind)):
+		return best
+	for y in range(2, 198, 4):
+		for x in range(2, 198, 4):
+			if not fits.call(Vector2(x, y)):
+				continue
+			for a in 24:
+				var d := Vector2.from_angle(a * TAU / 24.0)
+				var side := d.orthogonal() * 1.1
+				var l := 0.0
+				while fits.call(Vector2(x, y) + d * l + side) and fits.call(Vector2(x, y) + d * l - side) and l < 60.0:
+					l += 1.0
+				if l > (best[2] if best else (12.0 if kind == Tile.Pave.RUTS else 24.0)):
+					best = [Tile.origin(t.key) + Vector3(x, 0, y - Tile.SIZE), Vector3(d.x, 0, d.y), l]
+	return best

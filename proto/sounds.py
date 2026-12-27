@@ -144,6 +144,12 @@ def crash(big, seed):
             s = np.arange(m) / RATE; f = rnd.uniform(2600, 9500); y[-m:] += np.sin(2 * np.pi * f * s) * np.exp(-s / rnd.uniform(0.008, 0.05)) * rnd.uniform(0.02, 0.17) * np.exp(-at / 0.5)
     y = np.tanh(y * 0.8); y[-1600:] *= np.linspace(1, 0, 1600); return y
 
+def joint():
+    """A wheel goes over the edge of a slab: a soft low knock."""
+    rnd = np.random.default_rng(5); n = int(0.22 * RATE); s = np.arange(n) / RATE
+    y = np.sin(2 * np.pi * (62 * s + 0.6 * (1 - np.exp(-s / 0.02)))) * fade(n, 0.0015, 0.035) + shape(rnd.normal(0, 1, n) * fade(n, 0.0008, 0.012), [(60, 0), (400, -4), (2500, -20), (12000, -50)]) * 1.6
+    y[-800:] *= np.linspace(1, 0, 800); return y
+
 def shift():
     """The lever and the gears: two short knocks."""
     rnd = np.random.default_rng(2); n = int(0.26 * RATE); y = np.zeros(n)
@@ -161,5 +167,6 @@ if __name__ == '__main__':
     save('squeal', squeal(), rms=0.2); save('shift', shift(), peak=0.8)
     save('roll', noise([(30, -14), (80, 0), (250, -2), (800, -7), (2500, -16), (8000, -34), (15000, -50)], 1, 0.12), rms=0.2)
     save('grass', noise([(30, -8), (70, 0), (300, -4), (1500, -6), (5000, -12), (12000, -28)], 4, 0.55), rms=0.2)
+    save('gravel', noise([(30, -16), (90, -6), (500, -4), (2200, 0), (5500, -3), (12000, -16)], 7, 0.9), rms=0.2); save('joint', joint(), peak=0.9)
     save('hit', crash(False, 1), peak=0.9); [save(f'crash{i}', crash(True, 20 + i), peak=0.95) for i in (1, 2)]
     print(len(os.listdir(OUT)) - 1, 'sounds')

@@ -6,6 +6,7 @@ extends Node3D
 const SIZE := 200.0
 const SUB := 401                       # height points per side, every 0.5 m
 const TREE_NEAR := 60.0
+enum Pave {ASPHALT, SOIL, GRAVEL, SLABS, SETT, RUTS}      # the numbers come from proto/world.py
 
 static var _houses := {}               # ready meshes of long houses
 static var _lock := Mutex.new()
@@ -16,6 +17,9 @@ var asphalt: PackedByteArray           # share of asphalt every 0.5 m
 var extra: PackedByteArray             # ground behind retaining walls, 2 cm per step
 var cut: PackedByteArray               # how deep a ravine is, 5 cm per step
 var mask: PackedByteArray              # 0 is free grass
+var pave: PackedByteArray              # what a road is made of every 0.5 m, see Pave
+var joints: PackedVector3Array         # the ends of the joints between slabs
+var near_joints := {}                  # Vector2i, 4 m squares -> numbers of joints
 var lamps: Array[Light3D] = []
 var parts: Array[Node] = []            # waiting for the scene
 var info := {}
@@ -72,13 +76,33 @@ func height(x: float, z: float) -> float:
 		y -= cut[i] * 0.05
 	return y
 
+## What a wheel at this place of the world stands on. On a bridge it is always asphalt.
+static func pave_at(p: Vector3) -> Pave:
+	var t: Tile = World.tiles.get(World.key_of(p))
+	if t == null or t.pave.is_empty() or absf(World.ground_y(p.x, p.z) - p.y) > 0.6:
+		return Pave.ASPHALT
+	var o := p - origin(t.key)
+	return t.pave[clampi(roundi(o.x * 2.0), 0, SUB - 1) + clampi(roundi((o.z + SIZE) * 2.0), 0, SUB - 1) * SUB] as Pave
+
+## The number of the joint between two slabs that lies on the way from `a` to `b`, or -1.
+static func joint_between(a: Vector3, b: Vector3) -> int:
+	var t: Tile = World.tiles.get(World.key_of(b))
+	if t == null or t.joints.is_empty():
+		return -1
+	var o := origin(t.key)
+	var p := Vector2(a.x - o.x, a.z - o.z)
+	var q := Vector2(b.x - o.x, b.z - o.z)
+	for i: int in t.near_joints.get(Vector2i(floori(q.x / 4.0), floori(q.y / 4.0)), PackedInt32Array()):
+		if Geometry2D.segment_intersects_segment(p, q, Vector2(t.joints[i].x, t.joints[i].z), Vector2(t.joints[i + 1].x, t.joints[i + 1].z)) != null:
+			return i
+	return -1
+
 # --- Making --------------------------------------------------------------
 
-func prepare(k: Vector2i, mats: Dictionary, shared: Dictionary) -> bool:
+## Only the data about the ground, nothing is built.
+func read(k: Vector2i) -> bool:
 	key = k
 	position = origin(k)
-	_mats = mats
-	_shared = shared
 	_rng.seed = hash(k)
 	var f := Tile.open(World.path("tiles/%d_%d.near" % [k.x, k.y]))
 	if f.is_empty():
@@ -91,6 +115,14 @@ func prepare(k: Vector2i, mats: Dictionary, shared: Dictionary) -> bool:
 	extra = _bytes("extra")
 	cut = _bytes("cut")
 	mask = _bytes("mask")
+	pave = _bytes("pave")
+	return true
+
+func prepare(k: Vector2i, mats: Dictionary, shared: Dictionary) -> bool:
+	_mats = mats
+	_shared = shared
+	if not read(k):
+		return false
 	_ground()
 	_buildings()
 	_street_things()
@@ -422,6 +454,32 @@ func _street_things() -> void:
 		var col := Color(k, k, k)
 		b.quad("curb", q + low, p + low, p + top, q + top, col)
 		b.quad("curb", p + top, p + top + out, q + top + out, q + top, col)
+	# Roads of soil and gravel are cut into the ground, their sides are slopes of earth.
+	var e := _vectors("banks")
+	for i in range(0, e.size(), 2):
+		var in_ := (e[i + 1] - e[i]).normalized().cross(Vector3.UP) * -0.4
+		var top := Vector3.UP * (World.CURB + 0.02)
+		var low := Vector3.UP * 0.012
+		b.quad("ground_dirt", e[i + 1] + in_ + low, e[i] + in_ + low, e[i] + top, e[i + 1] + top)
+	joints = _vectors("joints")
+	for i in range(0, joints.size(), 2):
+		var side := (joints[i + 1] - joints[i]).normalized().cross(Vector3.UP) * 0.028
+		var n := maxi(ceili(joints[i].distance_to(joints[i + 1])), 1)
+		var a := joints[i]
+		for k in n:                      # in short pieces, so that it lies on the ground
+			var z := joints[i].lerp(joints[i + 1], (k + 1.0) / n)
+			z.y = base_y(z.x, z.z + SIZE)
+			a.y = base_y(a.x, a.z + SIZE)
+			var up := Vector3.UP * 0.02
+			b.quad("joint", a - side + up, a + side + up, z + side + up, z - side + up)
+			a = z
+		for k in 9:
+			var p := joints[i].lerp(joints[i + 1], k / 8.0)
+			var c4 := Vector2i(floori(p.x / 4.0), floori(p.z / 4.0))
+			if not near_joints.has(c4):
+				near_joints[c4] = PackedInt32Array()
+			if not near_joints[c4].has(i):
+				near_joints[c4].append(i)
 	var d := _vectors("dashes")
 	for i in range(0, d.size(), 2):
 		var up := Vector3.UP * 0.045

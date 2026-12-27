@@ -82,6 +82,10 @@ yy, xx = np.mgrid[0:512, 0:512] / 512; a, b = xx * 4 % 1, yy * 2 % 1; edge = np.
 surface('facade_tile', np.clip((edge - .003) / .003, 0, 1), rng.uniform(.93, 1, (2, 4))[(yy * 2).astype(int), (xx * 4).astype(int)], .62)
 rib = xx * 8 % 1; surface('facade_rib', np.clip((np.abs(rib - .5) * 2 - .3) / .25, 0, 1), np.ones_like(xx), .8)
 
+# Stones of an old street: 1 x 1 m, 9 rows by 6 stones, round on top, every one a bit different.
+q9 = yy * 9; r9 = np.floor(q9).astype(int); q6 = (xx * 6 + (r9 % 2) * .5) % 6; c6 = np.floor(q6).astype(int); fx, fy = np.abs(q6 - c6 - .5) * 2, np.abs(q9 - r9 - .5) * 2
+surface('sett', np.clip((1 - np.maximum(fx ** 5, fy ** 4)) * 1.6, 0, 1) ** .6, np.random.default_rng(9).uniform(.72, 1, (9, 6))[r9, c6], .38)
+
 ITALIC = next((f for f in ('/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf', '/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf') if os.path.exists(f)), None)
 if ITALIC:                                     # the shop at Vilisa Latsisa 44
     im = Image.new('RGB', (1024, 260), (176, 163, 140)); d = ImageDraw.Draw(im); f = lambda s: ImageFont.truetype(ITALIC, s)

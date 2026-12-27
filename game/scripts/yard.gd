@@ -66,6 +66,11 @@ func _ground_materials() -> void:
 	var looks := {
 		"street": ["clean_asphalt", 2.5, Color(0.1, 0.1, 0.102), 0.7, 1.0],
 		"yard": ["asphalt_02", 4.0, Color(0.075, 0.075, 0.077), 0.7, 1.0],
+		"soil": ["grass_ground", 3.0, Color(0.19, 0.14, 0.09), 0.85, 1.0],
+		"hole": ["clean_asphalt", 1.1, Color(0.06, 0.043, 0.028), 0.9, 1.0],
+		"gravel": ["clean_asphalt", 0.8, Color(0.27, 0.25, 0.22), 0.85, 1.0],
+		"slabs": ["concrete_floor_01", 3.0, Color(0.33, 0.325, 0.31), 0.8, 1.0],
+		"sett": ["sett", 1.3, Color(0.17, 0.165, 0.16), 0.85, 1.0],
 		"foot": ["asphalt_02", 3.0, Color(0.115, 0.113, 0.11), 0.7, 1.0],
 		"play": ["clean_asphalt", 2.0, Color(0.33, 0.1, 0.06), 0.9, 1.0],
 		"pitch": ["clean_asphalt", 2.0, Color(0.06, 0.2, 0.08), 0.9, 1.0],
@@ -78,6 +83,8 @@ func _ground_materials() -> void:
 	if World.style == "desert":
 		looks["grass"] = ["grass_ground", 3.5, Color(0.42, 0.325, 0.21), 0.93, 1.0]
 		looks["dirt"] = ["grass_ground", 3.0, Color(0.36, 0.275, 0.175), 0.93, 1.0]
+		looks["soil"] = ["grass_ground", 3.0, Color(0.39, 0.3, 0.195), 0.93, 1.0]
+		looks["hole"] = ["clean_asphalt", 1.1, Color(0.27, 0.2, 0.125), 0.9, 1.0]
 		looks["foot"] = ["clean_asphalt", 2.0, Color(0.33, 0.29, 0.235), 0.85, 1.0]
 	for layer: String in looks:
 		var look: Array = looks[layer]
@@ -90,9 +97,10 @@ func _ground_materials() -> void:
 		m.set_shader_parameter("tone", Vector3(look[2].r, look[2].g, look[2].b))
 		m.set_shader_parameter("tone_mix", look[3])
 		m.set_shader_parameter("bright", look[4])
-		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud", "ballast"] else 0.55)
+		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud", "ballast", "soil", "gravel", "slabs", "sett"] else 0.55)
 		m.set_shader_parameter("is_grass", (1.0 if World.style != "desert" else 0.35) if layer == "grass" else 0.0)
-		m.set_shader_parameter("wet", {"rut": 1.0, "mud": 0.35}.get(layer, 0.0))
+		m.set_shader_parameter("wet", {"rut": 1.0, "hole": 0.0 if World.style == "desert" else 1.0, "mud": 0.35}.get(layer, 0.0))
+		m.set_shader_parameter("far_mix", 0.0 if layer == "sett" else 0.4)
 		m.set_shader_parameter("patched", 1.0 if layer in ["street", "yard"] else 0.0)
 		mats["ground_" + layer] = m
 	mats["ground_water"] = _mat(Color(0.05, 0.09, 0.1), 0.06, 0.2)
@@ -819,6 +827,7 @@ func update_camera(delta: float) -> void:
 		look = look.lerp(Vector2.ZERO, minf(1, delta * 2.5))
 	if cam_mode == 1:
 		cam.global_transform = t * Transform3D(Basis(Vector3.UP, PI + look.x) * Basis(Vector3.RIGHT, look.y), car.spec.eye)
+		_shake(0.012)
 		cam.fov = 72.0
 		return
 	var yaw := atan2(t.basis.z.x, t.basis.z.z) + look.x
@@ -837,7 +846,14 @@ func update_camera(delta: float) -> void:
 		follow = 1.0
 	cam.global_position = cam.global_position.lerp(want, follow)
 	cam.look_at(target - back * 4.0 + Vector3.UP * cam_slope * 4.0)
+	_shake(0.028)
 	cam.fov = lerpf(cam.fov, 66.0 + minf(absf(car.speed), 35.0) * 0.4, minf(1, delta * 4))
+
+## The road shakes the camera a little: `size` in meters at the worst.
+func _shake(size: float) -> void:
+	if car.shake > 0.01:
+		var t := Time.get_ticks_msec() / 1000.0
+		cam.translate_object_local(Vector3(sin(t * 71.0) * 0.5, sin(t * 97.0) + 0.6 * sin(t * 163.0), 0) * size * car.shake)
 
 ## Shows frame rate and appends one line to perf.log every 10 s.
 func _measure(delta: float) -> void:

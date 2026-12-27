@@ -413,7 +413,7 @@ static func level_of(r: int, g: int, b: int) -> int:
 		0x3a4a22, 0x344e1c: return WOOD
 		0x263a4a: return WATER
 		0x5c5752: return RAIL
-		0x343436: return ROAD
+		0x343436, 0x685c46: return ROAD
 		0x3c3c3e, 0x787875: return DECK
 	return HOUSE
 

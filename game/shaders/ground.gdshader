@@ -10,6 +10,7 @@ uniform float bright = 1.0;
 uniform float is_grass = 0.0;
 uniform float patched = 0.0;
 uniform float wet = 0.0;      // puddles and shining mud
+uniform float far_mix = 0.4;  // 0 where the texture is a pattern, big ghosts of it are seen otherwise
 uniform float calm = 0.0;     // takes the grain out of the asphalt
 varying vec3 wp;
 
@@ -21,7 +22,7 @@ void fragment() {
 	float mid = texture(noise, p * 0.09).r;
 	vec3 tex = texture(albedo_map, p * scale).rgb;
 	// The second scale hides the repeat of the texture far away.
-	tex = mix(tex, texture(albedo_map, p * scale * 0.19).rgb, 0.4);
+	tex = mix(tex, texture(albedo_map, p * scale * 0.19).rgb, far_mix);
 	float luma = dot(tex, vec3(0.3, 0.6, 0.1));
 	float flat_luma = dot(textureLod(albedo_map, p * scale, 12.0).rgb, vec3(0.3, 0.6, 0.1));
 	vec3 col = mix(tex, tone * luma / max(flat_luma, 0.01), tone_mix) * bright;

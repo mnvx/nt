@@ -29,6 +29,10 @@ var _squeal: AudioStreamPlayer
 var _roll: AudioStreamPlayer
 var _grass: AudioStreamPlayer
 var _shift: AudioStreamPlayer
+var _gravel: AudioStreamPlayer
+var _joint: AudioStreamPlayer
+var _knocks := 0                   # of the car that have sounded already
+var _since_knock := 9.0
 var _hit: AudioStreamPlayer
 var _files := {}
 var _state := "none"               # none, crank, run, stop
@@ -54,6 +58,11 @@ func _ready() -> void:
 	_grass = _player()
 	_shift = _player(-15.0)
 	_hit = _player()
+	_gravel = _player()
+	_joint = _player()
+	_gravel.stream = _file("gravel", true)
+	_joint.stream = _file("joint")
+	_joint.max_polyphony = 3
 	_squeal.stream = _file("squeal", true)
 	_roll.stream = _file("roll", true)
 	_grass.stream = _file("grass", true)
@@ -95,6 +104,7 @@ func enter(c: Car) -> void:
 	_load = 0.0
 	_last = car.linear_velocity
 	_since_hit = 0.0
+	_knocks = car.knocks
 
 ## The player got out: the engine stops.
 func leave() -> void:
@@ -139,7 +149,7 @@ func _engine(delta: float) -> void:
 			if _time > 0.8:
 				_go("none")
 				_leave_old()
-				for p: AudioStreamPlayer in _on + _off + [_horn, _squeal, _roll, _grass]:
+				for p: AudioStreamPlayer in _on + _off + [_horn, _squeal, _roll, _grass, _gravel]:
 					p.stop()
 				return
 		"run":
@@ -217,13 +227,27 @@ func _tires(delta: float) -> void:
 	if ground >= 2 and fast > 2.0:
 		slip = clampf(maxf(smoothstep(4.5, 9.0, _slow), smoothstep(1.2, 4.0, side)), 0.0, 1.0) * smoothstep(2.0, 6.0, fast)
 	var hard := _asphalt(car.global_position)
+	var loose := car.pave == Tile.Pave.GRAVEL
+	if car.pave in [Tile.Pave.SOIL, Tile.Pave.RUTS, Tile.Pave.GRAVEL]:
+		hard = 0.0
 	var alive := 0.0 if _state == "stop" else 1.0
 	_loud(_squeal, slip * hard * 0.42 * alive, delta * 9.0)
 	_squeal.pitch_scale = 0.86 + 0.2 * clampf(fast / 20.0, 0.0, 1.0) + 0.06 * slip
 	var share := clampf(fast / 25.0, 0.0, 1.3) if ground > 0 else 0.0
-	_loud(_roll, share * 0.24 * hard, delta * 4.0)
+	# Stones and slabs are louder than asphalt.
+	_loud(_roll, share * (0.24 if car.pave == Tile.Pave.ASPHALT else 0.55 if car.pave == Tile.Pave.SETT else 0.34) * hard, delta * 4.0)
 	_roll.pitch_scale = 0.75 + 0.4 * share
-	_loud(_grass, (minf(1.0, share * 1.6) * 0.45 + slip * 0.35) * (1.0 - hard), delta * 4.0)
+	_loud(_gravel, minf(1.0, share * 1.9) * 0.5 + slip * 0.3 if loose and ground > 0 else 0.0, delta * 4.0)
+	_gravel.pitch_scale = 0.75 + 0.45 * share
+	_since_knock += delta
+	if car.knocks != _knocks:
+		_knocks = car.knocks
+		if _since_knock > 0.045:
+			_since_knock = 0.0
+			_joint.volume_db = lerpf(-17.0, -5.0, clampf(fast / 14.0, 0.0, 1.0))
+			_joint.pitch_scale = randf_range(0.88, 1.12)
+			_joint.play()
+	_loud(_grass, (minf(1.0, share * 1.6) * 0.45 + slip * 0.35) * (0.0 if loose else 1.0 - hard), delta * 4.0)
 	_grass.pitch_scale = 0.7 + 0.5 * share
 
 func _bumps(delta: float) -> void:

@@ -63,6 +63,13 @@ def width(t):
     if n: w = max(n * 3.6 + 1.0, 5.5)
     elif t.get('oneway') == 'yes' and h in ('primary', 'secondary', 'tertiary'): w *= 0.75
     return max(w, 9.2) if h == 'tertiary' and t.get('oneway') != 'yes' else w
+PAVES = {'soil': 'dirt ground earth mud grass sand soil unpaved', 'gravel': 'gravel fine_gravel compacted pebblestone', 'slabs': 'concrete concrete:plates concrete:lanes concrete:tiles', 'sett': 'sett cobblestone cobblestone:flattened unhewn_cobblestone paving_stones'}
+def pave(t):
+    """What a road is made of: soil, gravel, slabs, sett, or '' for asphalt."""
+    s = t.get('surface', '').split(';')[0].strip(); good = t.get('tracktype') in ('grade1', 'grade2'); k = next((k for k, v in PAVES.items() if s in v.split()), '')
+    if s == 'unpaved' and good or not s and t['highway'] == 'track' and good: return 'gravel'
+    if not s and t['highway'] == 'track': return 'soil'
+    return '' if k in ('soil', 'gravel') and t['highway'].split('_')[0] in ('motorway', 'trunk', 'primary', 'secondary') else k
 ARCHES = {i for s in fix.get('series', {}).values() for i in s['arches']}     # passages through houses
 W = []                                            # all ways: tags, line, half width, class
 for e in roads:
@@ -74,7 +81,7 @@ for e in roads:
     elif h == 'steps': k = 'foot'
     elif h in ('path', 'track', 'bridleway'): k = 'dirt'
     else: continue
-    W.append({'id': e['id'], 't': t, 'l': l, 'k': k, 'hw': width(t) / 2 if k == 'car' else {'foot': 1.15, 'dirt': 0.8}[k], 'n': e.get('nodes'),
+    W.append({'id': e['id'], 't': t, 'l': l, 'k': k, 'pave': pave(t) if k == 'car' or h == 'track' else '', 'hw': width(t) / 2 if k == 'car' else 1.6 if h == 'track' else {'foot': 1.15, 'dirt': 0.8}[k], 'n': e.get('nodes'),
               'bridge': t.get('bridge', 'no') not in ('no', '') , 'layer': int(t.get('layer', 1 if t.get('bridge') else 0)) if str(t.get('layer', 0)).lstrip('-').isdigit() else 0})
 B, ent = [], []
 for e in load('buildings'):
@@ -683,7 +690,7 @@ tid = lambda x, y: (math.floor(x / TILE), math.floor(y / TILE))
 lg = defaultdict(list)
 for w in cars:
     h, l = w['t']['highway'], w['l']
-    if w['bridge'] or l.length < 40 or h.startswith('motorway'): continue
+    if w['bridge'] or l.length < 40 or h.startswith('motorway') or h == 'service' and w['pave'] in ('soil', 'gravel'): continue
     big = h != 'service'; off, step = w['hw'] + 1.0, (34 if big else 32)
     side = l.parallel_offset(off, 'right'); side = max(getattr(side, 'geoms', [side]), key=lambda s: s.length)
     d = 12
@@ -695,7 +702,7 @@ for x, y in fix.get('path_lamps', []):             # lamps by a footpath, turned
     l = min((w['l'] for w in W if w['k'] == 'foot'), key=lambda l: l.distance(Point(x, y))); n = l.interpolate(l.project(Point(x, y))); lamps[tid(x, y)].append((x, y, math.atan2(n.x - x, -(n.y - y)), 6.0, 1))
 for w in cars:
     h, l = w['t']['highway'], w['l']
-    if h in ('service', 'residential', 'living_street', 'unclassified') or h.endswith('_link'): continue
+    if h in ('service', 'residential', 'living_street', 'unclassified') or h.endswith('_link') or w['pave']: continue
     one = w['t'].get('oneway') == 'yes'; n = max(2, round((2 * w['hw'] - 1) / 3.6)); offs = [(i - n / 2) * 3.6 for i in range(1, n)]
     for o in offs:
         s = l if abs(o) < 0.1 else l.parallel_offset(abs(o), 'left' if o > 0 else 'right')
@@ -918,6 +925,22 @@ def mud():
 if TOWN: mud()
 mudt, rutt = STRtree(MUD), STRtree(RUTS)
 
+# --- Roads of soil have ruts here and there, roads of slabs have joints
+def ruts(w):
+    """Pieces of a soil road with ruts: [from, to] along it. The same in every tile."""
+    r = random.Random(w['id']); L = w['l'].length; out = []; s = r.uniform(4, 30)
+    while s + 6 < L: e = min(s + r.uniform(10, 34), L - 1); out.append((s, e)); s = e + r.uniform(14, 55)
+    return out
+def rut_shapes(w, a, e):
+    """Two wavy strips under the wheels and a few holes between them."""
+    r = random.Random(w['id'] * 31 + int(a)); l = w['l']; n = max(int((e - a) / 1.5), 3); out = []; x = np.linspace(a, e, n + 1); f = r.uniform(0, 6)
+    p = shapely.get_coordinates(shapely.line_interpolate_point(l, x)); d = shapely.get_coordinates(shapely.line_interpolate_point(l, np.minimum(x + 1, l.length))) - shapely.get_coordinates(shapely.line_interpolate_point(l, np.maximum(x - 1, 0))); d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]; m = np.stack([-d[:, 1], d[:, 0]], 1)
+    for side in (-0.72, 0.72):
+        o = side + 0.14 * np.sin(x * 0.31 + f) + np.array([r.uniform(-.05, .05) for _ in x]); q = p + m * o[:, None]; out += [LineString(q[k:k + 2]).buffer(r.uniform(.15, .27), quad_segs=2) for k in range(n)]
+    for k in range(n + 1):
+        if r.random() < .16: out.append(shapely.affinity.rotate(shapely.affinity.scale(Point(p[k] + m[k] * r.uniform(-1.1, 1.1)).buffer(1, quad_segs=3), r.uniform(.3, .7), r.uniform(.25, .45)), r.uniform(0, 180)))
+    return out
+
 # --- One tile ---------------------------------------------------------------
 R256 = lambda a: np.round(np.asarray(a, np.float64) * 256) / 256
 def drape(g, up, ox, oy):
@@ -1131,6 +1154,7 @@ def make_tile(key, snap=False):
         if l.is_empty: continue
         if w['k'] == 'car': (drive if w['t']['highway'] == 'service' else street).append(l.buffer(h))
         elif w['k'] == 'foot': foot.append(l.buffer(h))
+        elif w['t']['highway'] == 'track' and not w['bridge']: drive.append(l.buffer(h))
         else: dirt.append(l.buffer(h))
     dirt += [LineString(p['line']).buffer(p['width'] / 2, cap_style='flat') for p in fix.get('worn', [])]
     pk_near = [parks[q] for q in ptree.query(big)]; ours = [g for g in OWN if g.intersects(big)]; own_near = [g for g in own if g.intersects(big)]
@@ -1162,8 +1186,30 @@ def make_tile(key, snap=False):
     cut = [LineString([w['a'], w['b'], w['b'] + w['in'] * w['return']]).buffer(0.2, cap_style='flat', join_style='mitre') for w in walls]
     if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT, BAL = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT, BAL)]
     if not BAL.is_empty: CORE = unary_union([l.buffer(1.6) for l in lines])
+    # what the roads are made of: asphalt wins where they meet
+    PV = {k: Polygon() for k in PAVES}; HOLES = ZONE = Polygon(); rough = [w for w in ws if w['pave'] and not (w['bridge'] and w['k'] == 'car')]; G = {'grid_size': 0.01}; flat_ = lambda g: shapely.MultiPolygon([p for p in polys(g) if p.area > .02])
+    if rough:
+        road_ = flat_(shapely.set_precision(road, 0.01)); wide = tile.buffer(60); used = shapely.union_all([w['l'].intersection(wide).buffer(w['hw']) for w in ws if not w['pave'] and not w['bridge'] and (w['k'] == 'car' or w['t']['highway'] == 'track')], **G)
+        for k in ('slabs', 'sett', 'gravel', 'soil'):
+            g = shapely.union_all([w['l'].intersection(wide).buffer(w['hw'] + .7) for w in rough if w['pave'] == k], **G)
+            if g.is_empty: continue
+            PV[k] = flat_(shapely.intersection(shapely.difference(g, used, **G), road_, **G)); used = shapely.union(used, g, **G)
+        # narrow rests of asphalt in the corners go to the road next to them
+        left = flat_(shapely.difference(road_, used, **G)); thin = [p for p in polys(shapely.difference(left, left.buffer(-.9).buffer(1.0), **G)) if p.area > .02] if not left.is_empty else []
+        for k in PV:
+            add = [p for p in thin if not PV[k].is_empty and p.distance(PV[k]) < .03]
+            if add: PV[k] = flat_(shapely.union_all([PV[k], *add], **G)); thin = [p for p in thin if not any(p is q for q in add)]
+        zone, holes_ = [], []
+        for w in rough if not PV['soil'].is_empty else []:
+            for a, e in ruts(w) if w['pave'] == 'soil' else []:
+                z = shapely.ops.substring(w['l'], a, e).buffer(w['hw'] + .7, cap_style='flat')
+                if z.intersects(big): zone.append(z); holes_ += rut_shapes(w, a, e)
+        if zone: ZONE = flat_(shapely.intersection(shapely.union_all(zone, **G), PV['soil'], **G)); HOLES = flat_(shapely.intersection(shapely.union_all(holes_, **G), PV['soil'], **G)); PV['soil'] = flat_(shapely.difference(PV['soil'], HOLES, **G))
+        road_ = flat_(shapely.difference(road_, shapely.union_all([*PV.values(), HOLES], **G), **G))
+    else: road_ = road
+    LOOSE = unary_union([PV['soil'], PV['gravel'], HOLES]); shapely.prepare(LOOSE)
     rest_ = cut + ([MUDS] if TOWN else []) + ([BAL] if not BAL.is_empty else []); hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + rest_); inner = allb.buffer(-0.4)
-    layers = {'street': (road.intersection(STREET), 0.0), 'yard': (road.difference(STREET), 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'mud': (shapely.difference(MUDS, RUT, grid_size=0.01), CURB), 'rut': (RUT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
+    layers = {'street': (road_.intersection(STREET), 0.0), 'yard': (road_.difference(STREET), 0.0), **{k: (g, 0.0) for k, g in PV.items()}, 'hole': (HOLES, 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'mud': (shapely.difference(MUDS, RUT, grid_size=0.01), CURB), 'rut': (RUT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
     if not BAL.is_empty: layers['ballast'] = (BAL, bed_up)
     info['layers'] = []
     for name, (g, up) in layers.items():
@@ -1181,6 +1227,9 @@ def make_tile(key, snap=False):
             ok = (m[:, 0] >= ox) & (m[:, 0] < ox + TILE) & (m[:, 1] >= oy) & (m[:, 1] < oy + TILE)
             for a, b in zip(c[:-1][ok], c[1:][ok]): cv.append((*a, *b))
     if cv and not BAL.is_empty: c = np.array(cv); d, f = nearest_track((c[:, 0] + c[:, 2]) / 2, (c[:, 1] + c[:, 3]) / 2); cv = c[~((d < 2.4) & (f > 0.5))].tolist()      # no curbs across the rails
+    if cv and not LOOSE.is_empty:                 # soil and gravel have banks of earth, not curbs
+        c = np.array(cv); on = shapely.dwithin(LOOSE, shapely.points((c[:, 0] + c[:, 2]) / 2, (c[:, 1] + c[:, 3]) / 2), 0.12); b_ = c[on]; cv = c[~on].tolist()
+        if len(b_): pk.add('banks', np.stack([b_[:, 0]-ox, hy(b_[:, 0], b_[:, 1]), oy-b_[:, 1], b_[:, 2]-ox, hy(b_[:, 2], b_[:, 3]), oy-b_[:, 3]], 1), '<f4')
     if cv: c = np.array(cv); pk.add('curbs', np.stack([c[:, 0]-ox, hy(c[:, 0], c[:, 1]), oy-c[:, 1], c[:, 2]-ox, hy(c[:, 2], c[:, 3]), oy-c[:, 3]], 1), '<f4')
     # heights for collisions and for placing things
     gi = (ox + HALF) // CELL; gj = (oy + HALF) // CELL; n = TILE // CELL + 1
@@ -1192,6 +1241,22 @@ def make_tile(key, snap=False):
             for q in p.interiors: dr.polygon([((x - ox + o) * r, (oy + TILE + o - y) * r) for x, y in q.coords], fill=hole)
     paint(dr, unary_union([road, wat]), 255, 0, 8, 0.25); cov = np.asarray(img, np.uint16).reshape(SUB + 1, 4, SUB + 1, 4).mean((1, 3))
     if cov.any(): pk.add('asphalt', cov.astype(np.uint8), 'u1')
+    if rough:                                     # what is under a wheel, see Tile.PAVE
+        im_ = np.zeros((SUB + 1, SUB + 1), np.uint8)
+        for v, g in ((1, unary_union([PV['soil'], HOLES])), (2, PV['gravel']), (3, PV['slabs']), (4, PV['sett']), (5, ZONE)):
+            if g.is_empty: continue
+            i_ = Image.new('L', (SUB + 1, SUB + 1), 0); paint(ImageDraw.Draw(i_), g, 1, 0, 2, 0); im_[np.asarray(i_) > 0] = v
+        if im_.any(): pk.add('pave', im_, 'u1')
+        jo = []; shapely.prepare(PV['slabs'])
+        for w in rough if not PV['slabs'].is_empty else []:
+            if w['pave'] != 'slabs': continue
+            l = w['l']; step = 6.0 if w['t'].get('surface') == 'concrete' else 3.0
+            for s in np.arange(step / 2, l.length - .3, step):
+                a, b = np.array(l.interpolate(s - .2).coords[0]), np.array(l.interpolate(s + .2).coords[0]); m = (a + b) / 2
+                if not mine(*m) or not PV['slabs'].contains(Point(m)): continue
+                n = np.array([a[1] - b[1], b[0] - a[0]]); n /= max(np.linalg.norm(n), 1e-6); g = LineString([m - n * (w['hw'] + .7), m + n * (w['hw'] + .7)]).intersection(PV['slabs']); g = min(getattr(g, 'geoms', [g]), key=lambda q: q.distance(Point(m)))
+                if g.geom_type == 'LineString': (x0, y0), (x1, y1) = g.coords[0], g.coords[-1]; jo.append((x0 - ox, float(hy(x0, y0)), oy - y0, x1 - ox, float(hy(x1, y1)), oy - y1))
+        if jo: pk.add('joints', jo, '<f4')
     lines = [tracks[q]['l'] for q in ttree.query(tile.buffer(3)) if not tracks[q]['bridge']]
     if lines or near_wall((ox, oy, ox + TILE, oy + TILE)):
         a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); high = bump(X, Y)
@@ -1404,7 +1469,8 @@ def make_tile(key, snap=False):
         for s in shapely.constrained_delaunay_triangles(q).geoms:
             s = list(orient(s, 1.0).exterior.coords)[:3]; tri([(x-ox, y1, oy-y) for x, y in (s[0], s[2], s[1])], top)
     g10 = 25; kinds = np.asarray(img)
-    rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))] + [(p.simplify(0.8), (92, 87, 82, 255)) for p in polys(BAL.intersection(tile).buffer(-0.6))]
+    loose_ = LOOSE.buffer(.1).intersection(tile)
+    rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.difference(loose_).intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.0), (104, 92, 70, 255)) for p in polys(loose_.buffer(-1).buffer(1))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))] + [(p.simplify(0.8), (92, 87, 82, 255)) for p in polys(BAL.intersection(tile).buffer(-0.6))]
     for i in range(0, TILE, g10):
         for j in range(0, TILE, g10):
             a, b = ox + i, oy + j; inw_ = wd.contains(Point(a + 12, b + 12)); col = (58, 74, 34, 255) if inw_ and not DESERT else SOIL

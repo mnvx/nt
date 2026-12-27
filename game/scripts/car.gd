@@ -51,6 +51,12 @@ const REVERSE_FORCE := 2600.0
 const STEER_SLOW := 0.58         # rad, at a standstill
 const SIDE := 7.5                # m/s2, how hard full steering turns the car at speed. Keep it below GRIP * 9.8
 const GRIP := 0.95               # above about 1.3 the tires hold so well that the car rolls over instead of sliding
+const SOIL := 3.0                # m/s2, how hard each kind of road pushes a wheel up and down
+const RUTS := 7.0
+const GRAVEL := 9.0
+const SETT := 5.0
+const HOLE := 0.75               # m/s, a hole in a rut
+const JOINT := 0.4               # m/s, a joint between two slabs
 const YAW_INERTIA := 1.64        # kg m2 for each kg of the car
 const STEER_IN := 1.7            # rad/s, how fast the wheels turn
 const STEER_BACK := 3.0          # rad/s, how fast they return
@@ -69,6 +75,12 @@ var head_lights: Array[SpotLight3D] = []
 var _wheels: Array[VehicleWheel3D] = []
 var _visuals: Array[Node3D] = []
 var _still := 0.0                # s, how long the empty car stands
+var knocks := 0                  # how many joints and holes the wheels have met, for the sound
+var shake := 0.0                 # 0..1, how much the road shakes the car, for the camera
+var pave := Tile.Pave.ASPHALT    # under the front of the car
+var _bumpy: Array[Vector3] = []  # where each wheel was in the last tick
+var _hole: Array[Vector2i] = []  # the piece of a rutted road under each wheel
+var _noise := FastNoiseLite.new()
 var _tail_glass: StandardMaterial3D
 var _lamp_glass: StandardMaterial3D
 
@@ -183,6 +195,7 @@ func _physics_process(delta: float) -> void:
 	speed = linear_velocity.dot(global_basis.z)
 	_park(delta)
 	_touch_ground(delta)
+	_feel_road(delta)
 	var gas := 0.0
 	var turn := 0.0
 	var hand := not driven
@@ -235,6 +248,60 @@ func _touch_ground(delta: float) -> void:
 			lift = clampf((w.get_contact_point() - w.global_position).dot(global_basis.y) + w.wheel_radius, 0.0, 0.15)
 		var now := (w.global_basis * _visuals[i].position).dot(global_basis.y)
 		_visuals[i].position = w.global_basis.inverse() * global_basis.y * move_toward(now, lift, delta * 2.0)
+
+## Every wheel feels its own piece of the road. Asphalt is even.
+## Soil rocks the car gently, ruts throw the wheels up, gravel trembles, slabs knock at every joint.
+func _feel_road(delta: float) -> void:
+	var rough := 0.0
+	if _bumpy.is_empty():
+		for w in _wheels:
+			_bumpy.append(w.global_position)
+			_hole.append(Vector2i.ZERO)
+		_noise.frequency = 0.22
+	pave = Tile.Pave.ASPHALT
+	for i in _wheels.size():
+		var w := _wheels[i]
+		var p := w.global_position
+		if freeze or absf(speed) < 0.7 or not w.is_in_contact() or p.distance_to(_bumpy[i]) > 2.0:
+			_bumpy[i] = p
+			continue
+		p = w.get_contact_point()
+		var kind := Tile.pave_at(p)
+		if i < 2 and kind != Tile.Pave.ASPHALT:
+			pave = kind
+		var at := w.global_position - global_position
+		var share := mass / 4.0
+		var pace := minf(absf(speed) / 7.0, 1.0)
+		var kick := 0.0                  # m/s that this wheel gives to its corner of the car
+		match kind:
+			Tile.Pave.SOIL:
+				apply_force(Vector3.UP * share * SOIL * pace * _noise.get_noise_2d(p.x, p.z), at)
+				rough += 0.1
+			Tile.Pave.RUTS:
+				apply_force(Vector3.UP * share * RUTS * pace * _noise.get_noise_2d(p.x, p.z), at)
+				rough += 0.16
+				var c := Vector2i(floori(p.x / 1.7), floori(p.z / 1.7))
+				if c != _hole[i]:
+					_hole[i] = c
+					var deep := (hash(c) % 1000) / 1000.0
+					if deep > 0.45:
+						kick = HOLE * deep
+			Tile.Pave.GRAVEL:
+				apply_force(Vector3.UP * share * GRAVEL * pace * randf_range(-1.0, 1.0), at)
+				rough += 0.14
+			Tile.Pave.SETT:
+				apply_force(Vector3.UP * share * SETT * pace * randf_range(-1.0, 1.0), at)
+				rough += 0.08
+			Tile.Pave.SLABS:
+				var j := Tile.joint_between(_bumpy[i], w.global_position)
+				if j >= 0:
+					kick = JOINT * (0.6 + 0.4 * ((hash(j) % 100) / 100.0))
+		if kick > 0.0:
+			apply_impulse(Vector3.UP * share * kick * pace, at)
+			knocks += 1
+			rough += kick * 0.9
+		_bumpy[i] = w.global_position
+	shake = maxf(move_toward(shake, 0.0, delta * 3.0), minf(rough * minf(absf(speed) / 9.0, 1.3), 1.0))
 
 ## The wheels creep down a slope even with the handbrake, so an empty car that stopped gets fixed in its place.
 func _park(delta: float) -> void:
