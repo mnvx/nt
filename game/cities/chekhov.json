@@ -1,0 +1,42 @@
+{
+	"_comment": "The origin of the map is the stele in Venyukovo. Places are [east, north] in meters from it, angles are in radians: 0 looks south, counter-clockwise.",
+	"name": "Чехов, Венюково",
+	"lat": 55.16396,
+	"lon": 37.43119,
+	"radius": 5000,
+	"cars": [
+		{
+			"kind": "lada",
+			"at": [
+				-22.77,
+				-3.32
+			],
+			"turn": 2.123,
+			"paint": "#0f2f73"
+		}
+	],
+	"walker": {
+		"at": [
+			-26.77,
+			-1.79
+		],
+		"turn": -1.45
+	},
+	"street": {
+		"at": [
+			60.3,
+			-134.4
+		],
+		"to": [
+			190.4,
+			-362.6
+		]
+	},
+	"stairs": {
+		"_comment": "dirty: more writings, traces of lighters on the ceilings, cans with cigarette ends. looks: numbers in Stairs.LOOKS for houses by their OpenStreetMap id. 118217295 is 52 Gagarina",
+		"dirty": true,
+		"looks": {
+			"118217295": 8
+		}
+	}
+}

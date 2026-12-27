@@ -194,7 +194,7 @@ func _buildings() -> void:
 		var t := Transform3D(Basis(Vector3.UP, h["yaw"]), Vector3(h["x"], h["y"] + World.CURB, h["z"]))
 		var length: float = h["length"]
 		var depth: float = h["depth"]
-		var sections := maxi(1, roundi(length / 22.8))
+		var sections := House.sections_of(h["kit"], length)
 		var name := "%s %s %s %s" % [h["kit"], length, depth, h["levels"]]
 		_lock.lock()
 		var mesh: Mesh = _houses.get(name)
@@ -216,8 +216,12 @@ func _buildings() -> void:
 		var c := [Vector3(-length / 2, 0, depth / 2), Vector3(length / 2, 0, depth / 2), Vector3(length / 2, 0, -depth / 2), Vector3(-length / 2, 0, -depth / 2)]
 		for i in 4:
 			_wall_solid(body, t * c[i], t * c[(i + 1) % 4], 0.0, doors)
+	var village := MeshBuilder.new()
 	for d: Dictionary in info["buildings"]:
-		_mesh(House.build_outline(_mats, d))
+		if d.has("pitch"):
+			House.add_village(village, d)
+		else:
+			_mesh(House.build_outline(_mats, d))
 		var doors: Array[Transform3D] = []
 		if d.get("look", "") not in ["brick", "shop"]:
 			for i in d.get("doors", []).size():
@@ -226,6 +230,16 @@ func _buildings() -> void:
 				doors.append(t)
 				_porch(body, t.translated_local(Vector3(-1.75, 0, 0)) if d["style"] == "series" else t, 7.5 if d["style"] == "series" else 3.0, 2.5 if d["style"] == "series" else 2.2)
 				_door(t, int(d["id"]) * 8 + i, q[1], d.get("level", 2.8), q[3], q[2], q[4], d["doors"][i].slice(4))
+		for q: Array in d.get("porches", []):
+			# The steps of House._school_porch: a slab with a ramp under the steps.
+			var a := Vector3(q[0], d["y"], -q[1])
+			var e := Vector3(q[2], d["y"], -q[3])
+			var n := (e - a).normalized().cross(Vector3.UP)
+			var yaw := atan2(n.x, n.z)
+			_solid(body, a.lerp(e, q[4]) + n * 2.0 + Vector3.UP * 0.1, Vector3(9.0, 1.4, 4.0), yaw)
+			_solid(body, a.lerp(e, q[4]) + n * 4.7 - Vector3.UP * 0.15, Vector3(9.0, 1.4, 2.4), yaw)
+			var ramp: CollisionShape3D = body.get_child(-1)
+			ramp.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, 0.45)
 		for q: Array in d.get("solid", []):
 			# The walls of a house with passages. The last number is where the wall starts above the ground.
 			var a := Vector3(q[0], d["y"], -q[1])
@@ -260,6 +274,10 @@ func _buildings() -> void:
 				# Thin walls just inside the outline.
 				var up: float = d["flat_top"] - d["y"] - 60.0 if d.has("flat_top") else 0.0
 				_wall_solid(body, a, a + u, up, doors)
+	if not village.is_empty():
+		_mesh(village.build(_mats))
+	for m: Dictionary in info.get("monuments", []):
+		Monument.make(self, body, m)
 	for f: Dictionary in info["fences"]:
 		_fence(f, body)
 	if not info["blocks"].is_empty():

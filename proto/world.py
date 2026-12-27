@@ -25,6 +25,7 @@ SUB = TILE * 2                                    # raster cells of 0.5 m per ti
 say = lambda *a: print('%5.1f s' % (time.time() - T0), *a, flush=True)
 loc = lambda q: ((q['lon'] - LON0) * KX, (q['lat'] - LAT0) * KY)
 load = lambda k: json.load(open(f'{C}/osm5_{k}.json'))['elements']
+TOWN = fix.get('town', False)                     # a small town, see its corrections
 S = fix.get('px_to_m')                             # the scale of a picture where the author marked places
 px = lambda q: (S['x0'] + q[0] * S['scale'], S['y0'] - q[1] * S['scale'])
 
@@ -103,6 +104,8 @@ mos = np.zeros(((ty1 - ty0 + 1) * 256, (tx1 - tx0 + 1) * 256), np.float32)
 for x, y in files:
     a = np.asarray(Image.open(f'{C}/dem_{Z}_{x}_{y}.png').convert('RGB')).astype(np.float32)
     mos[(y-ty0)*256:(y-ty0)*256+256, (x-tx0)*256:(x-tx0)*256+256] = a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
+for y, x in zip(*np.nonzero(np.abs(mos - np.median(mos)) > 300)) if fix.get('mend_heights') else ():     # broken points of the height map: thousands of meters below the ground
+    row = mos[y, max(0, x - 6):x + 7]; mos[y, x] = np.median(row[np.abs(row - np.median(mos)) <= 300])
 mpp = 156543.03 * math.cos(math.radians(LAT0)) / 2 ** Z
 k = np.exp(-0.5 * (np.arange(-24, 25) / (40 / mpp)) ** 2).astype(np.float32); k /= k.sum()
 def blur(a):
@@ -290,15 +293,16 @@ for b in B:
     if r.geom_type != 'Polygon': continue
     c = list(r.exterior.coords)[:4]; e = [math.dist(c[i], c[(i + 1) % 4]) for i in range(4)]
     b['mrr'] = (max(e), min(e)); kind = t.get('building')
+    if TOWN and kind == 'yes' and 'addr:housenumber' in t and b['lv'] >= 3 and not {'shop', 'amenity', 'office', 'leisure'} & set(t): kind = 'apartments'
     if not b['lv']: b['lv'] = {'apartments': 9, 'residential': 5, 'dormitory': 5, 'school': 3, 'hospital': 5, 'university': 4, 'college': 4, 'office': 4, 'hotel': 9}.get(kind, 0)
-    if kind not in ('apartments', 'residential', 'dormitory') or not 4 <= b['lv'] <= 17 or max(e) < 34 or not 9 <= min(e) <= 18 or p.area < 0.82 * r.area: continue
+    if kind not in ('apartments', 'residential', 'dormitory') or not (3 if TOWN else 4) <= b['lv'] <= 17 or str(b['id']) in fix.get('houses', {}) or max(e) < 34 or not 9 <= min(e) <= 18 or p.area < 0.82 * r.area: continue
     sides = sorted([LineString([c[i], c[(i + 1) % 4]]) for i in range(4)], key=lambda s: -s.length)[:2]
     mine = [ent[q] for q in etree.query(p.buffer(2))]
     if mine: f = min(sides, key=lambda s: sum(s.distance(q) for q in mine))
     else: f = min(sides, key=lambda s: min([s.interpolate(0.5, normalized=True).distance(drive_tree.geometries[q]) for q in drive_tree.query(s.buffer(45))], default=99))
     m, o = f.interpolate(0.5, normalized=True), r.centroid; d = np.array([m.x - o.x, m.y - o.y]); d /= np.linalg.norm(d)
     ref = t.get('design:ref', ''); ref = ref if isinstance(ref, str) else ''
-    kit = fix['kits'][str(b['id'])] if str(b['id']) in fix.get('kits', {}) else '1605' if ref.startswith('1605') else 'p47' if ref.startswith('П47') else 'k5' if b['lv'] <= 5 else ('p47', '1605', 'p9')[b['id'] % 3]
+    kit = fix['kits'][str(b['id'])] if str(b['id']) in fix.get('kits', {}) else ('k4' if b['lv'] <= 4 else 'k335' if b['lv'] == 5 else 'p9') if TOWN else '1605' if ref.startswith('1605') else 'p47' if ref.startswith('П47') else 'k5' if b['lv'] <= 5 else ('p47', '1605', 'p9')[b['id'] % 3]
     b['front'] = (d, f, o, kit)
 # --- Bent panel houses from corrections: entrances, passages, bays along every wall
 for b in B:
@@ -367,7 +371,8 @@ for w in cars:
                 if w['bridge']: lift_ = np.interp([l.project(a), l.project(b)], w['s'], w['y'])
                 dashes[tid(a.x, a.y)].append((a.x, a.y, b.x, b.y, lift_, w['bridge']))
 wtree = STRtree([w['l'] for w in W]); ptree = STRtree(parks); woodt = STRtree(wood); watert = STRtree(water); playt = STRtree(play); pitcht = STRtree(pitch); streamt = STRtree(streams); bart = STRtree([b[1] for b in barrier]); railt = STRtree(rails)
-own = [Polygon([px(q) for q in p['polygon_px']]).buffer(0.8).buffer(-0.8) for p in fix.get('parking', [])]
+own = [Polygon(p['polygon'] if 'polygon' in p else [px(q) for q in p['polygon_px']]).buffer(0.8).buffer(-0.8) for p in fix.get('parking', [])]
+strips = [g for i, (p, g) in enumerate(zip(fix.get('parking', []), own)) if i > 1 or p.get('strip')]
 ways_by_id = {w['id']: w for w in W}
 def own_parking():
     ex = []
@@ -379,6 +384,33 @@ def own_parking():
     return ex
 OWN = own_parking()
 mid = unary_union([LineString([px(q) for q in l]).buffer(2.7) for l in fix.get('lanes_px', [])])      # lanes between parked cars
+
+# --- Cars on the soil by the houses of a town: patches of mud, two ruts under every place
+MUD, RUTS, PADS = [], [], defaultdict(list)
+def mud():
+    busy = STRtree([w['l'].buffer(w['hw'] + 0.4) for w in W]); lawn = STRtree(play + pitch + parks + water + own + [Point(m['at']).buffer(m['clear']) for m in fix.get('monuments', [])])
+    taken = STRtree([]); got = []
+    for b in B:
+        if 'front' not in b: continue
+        d, f, o, _ = b['front']; r = random.Random(b['id']); f0 = np.array(f.interpolate(0.5, normalized=True).coords[0]); ways = [cars[q] for q in drive_tree.query(f.buffer(26)) if cars[q]['t']['highway'] in ('service', 'residential', 'living_street') and not cars[q]['bridge']]
+        for w in ways:
+            l = w['l']; s = r.uniform(0, 6); run = 0
+            while s < l.length - 3:
+                q = np.array(l.interpolate(s).coords[0]); e = np.array(l.interpolate(s + 0.5).coords[0]) - q; e /= np.linalg.norm(e); n = np.array([-e[1], e[0]]); n = n if n @ d > 0 else -n
+                if run == 0: run = r.choice((2, 3, 3, 4, 5, 6)); s += r.uniform(3, 14); continue
+                s += 2.75; run -= 1
+                if n @ d < 0.75 or (q - f0) @ d < 3 or f.distance(Point(q)) > 24: run = 0; continue        # only along the house, on the side without the pavement
+                deep = r.uniform(4.6, 5.6); at_ = lambda x, y: q + e * x + n * (w['hw'] + y); pad = Polygon([at_(-1.4, -.6), at_(1.4, -.6), at_(1.4 + r.uniform(-.2, .3), deep), at_(-1.4 - r.uniform(-.2, .3), deep + r.uniform(-.4, .4))])
+                core = Polygon([at_(-1.3, .5), at_(1.3, .5), at_(1.3, deep), at_(-1.3, deep)])
+                if any(core.intersects(busy.geometries[i]) for i in busy.query(core)) or any(core.distance(lawn.geometries[i]) < 1 for i in lawn.query(core.buffer(1))) or any(B[i]['p'].distance(core) < 2 for i in btree.query(core.buffer(2))) or any(core.distance(g) < .05 for g in got[-40:]): run = 0; continue
+                got.append(core.buffer(-.1)); MUD.append(pad.buffer(0.7).buffer(-0.45)); lean = r.uniform(-.25, .25)
+                for x in (-.68, .68):
+                    line = LineString([at_(x + lean * 1.6, -.5), at_(x + lean * .6, 1.0), at_(x, 2.4), at_(x + r.uniform(-.08, .08), deep - r.uniform(.2, .8))]); RUTS.append(line.buffer(r.uniform(.13, .19)))
+                    if r.random() < .4: RUTS.append(LineString([at_(x + lean * 2.6 + .3, -.4), at_(x + .35, 1.6), at_(x + .22, 3.2)]).buffer(.11))      # somebody turned here
+                if r.random() < .55: c = at_(0, 2.45 + r.uniform(-.1, .2)); PADS[tid(*c)].append((c, math.atan2(-n[0], n[1]) + r.uniform(-.05, .05)))
+    say('places on the soil', len(MUD))
+if TOWN: mud()
+mudt, rutt = STRtree(MUD), STRtree(RUTS)
 
 # --- One tile ---------------------------------------------------------------
 R256 = lambda a: np.round(np.asarray(a, np.float64) * 256) / 256
@@ -428,7 +460,7 @@ class Pack:
 
 def custom_house(b, ox, oy, by):
     """A house described in the corrections: every part has its height, color and walls."""
-    s = fix['houses'][str(b['id'])]; c = b['corners']; out = []; vol = []; pt = lambda k: [round(c[k][0] - ox, 2), round(c[k][1] - oy, 2)]
+    s = fix['houses'][str(b['id'])]; c = b['corners'][::-1] if s.get('reverse') else b['corners']; out = []; vol = []; pt = lambda k: [round(c[k][0] - ox, 2), round(c[k][1] - oy, 2)]
     for p in s['parts']:
         k = p['corners']; given = {(w[0], w[1]): w[2] for w in p['walls']}; skip = set(); walls_ = []
         for (a, z), bays in given.items():
@@ -442,6 +474,7 @@ def custom_house(b, ox, oy, by):
             walls_.append({'a': pt(e[0]), 'b': pt(e[1]), 'bays': bays or [['x', L]]})
         g = orient(Polygon([c[i] for i in k]), 1.0); roof = [[round(v, 2) for v in (x - ox, y - oy)] for t in shapely.constrained_delaunay_triangles(g).geoms for x, y in list(orient(t, 1.0).exterior.coords)[:3]]
         out.append({'levels': p['levels'], 'color': p['color'], 'walls': walls_, 'roof': roof}); vol.append((g, by - 3, by + s['ground'] + p['levels'] * s['level'] + 0.6, tuple(int(v * 255) for v in p['color'])))
+    if 'gallery' not in s: return {'ground': s['ground'], 'level': s['level'], 'parts': out, 'look': s['look'], 'porches': [pt(a) + pt(z) + [t] for a, z, t in s['porches']]}, [], vol
     blocks = []; g = s['gallery']; line = [c[i] for i in g['line']]; ww = [0.97, 0.97, 0.95]
     body = b['p']; path = LineString(line).parallel_offset(g['depth'] - 0.3, 'left' if not body.contains(LineString(line).parallel_offset(1.0, 'left').interpolate(0.5, normalized=True)) else 'right', join_style='mitre'); pc = list(path.coords)
     for a, z in zip(pc, pc[1:]):
@@ -536,8 +569,19 @@ def style_of(b):
         return ('hall', 3) if p.area > 2200 else ('garage', max(1, min(lv, 3)))
     if kind in ('kindergarten', 'school', 'college', 'university', 'public', 'hospital', 'office', 'commercial', 'apartments', 'residential', 'dormitory', 'hotel', 'civic', 'government'): return 'public', lv or 2
     if kind in ('house', 'detached', 'semidetached_house', 'cabin', 'bungalow', 'terrace', 'allotment_house'): return 'cottage', min(lv or 1, 3)
+    if TOWN and kind == 'yes':
+        if 'shop' in t: return 'shop', max(1, min(lv, 3))
+        if lv >= 4: return 'public', lv
+        if p.area < 260: return 'cottage', min(lv or (2 if p.area > 110 and b['id'] % 3 == 0 else 1), 3)
     if p.area > 900: return 'public', lv or 2
     return ('small', max(1, min(lv, 3)))
+def pitched(b, q, ox, oy):
+    """The ridge of the roof of a village house: along its longer side, with gables or without them."""
+    r = q.minimum_rotated_rectangle; c = list(r.exterior.coords)
+    if len(q.interiors) or q.area < 0.7 * r.area: return {}
+    a, z = (c[0], c[1]) if math.dist(c[0], c[1]) > math.dist(c[1], c[2]) else (c[1], c[2]); L = math.dist(a, z); D = r.area / L; gable = b['id'] % 7 < 5; k = (L / 2 if gable else max(L - D, 0.4) / 2) / L; o = r.centroid
+    v = ((z[0] - a[0]) * k, (z[1] - a[1]) * k)
+    return {'pitch': [round(o.x - v[0] - ox, 2), round(o.y - v[1] - oy, 2), round(o.x + v[0] - ox, 2), round(o.y + v[1] - oy, 2), round(min(max(D * (0.42 if gable else 0.34), 0.7), 4.0), 2), int(gable)]}
 HEIGHT = {'tower': 2.8, 'public': 3.3, 'hall': 3.5, 'shop': 4.0}
 
 def make_tile(key, snap=False):
@@ -572,14 +616,19 @@ def make_tile(key, snap=False):
         for q, o in b.get('doors', []):           # pavement from every entrance to the road
             u = np.array([-o[1], o[0]]); foot.append(Polygon([q - u * 2, q + u * 5.4, q + u * 5.4 + o * 5, q - u * 2 + o * 5]))
     for p in fix.get('paths', []): foot.append(LineString(p['line']).buffer(p['width'] / 2))
-    FOOT = unary_union(foot).difference(road).difference(allb.buffer(0.3)).difference(wat).intersection(big).buffer(-0.15).buffer(0.15)
+    if snap: FOOT = shapely.MultiPolygon(polys(shapely.difference(shapely.union_all(foot, grid_size=0.01), shapely.union_all([shapely.MultiPolygon(polys(g)) for g in (road, allb.buffer(0.3), wat)], grid_size=0.01), grid_size=0.01))).intersection(big).buffer(-0.15).buffer(0.15)
+    else: FOOT = unary_union(foot).difference(road).difference(allb.buffer(0.3)).difference(wat).intersection(big).buffer(-0.15).buffer(0.15)
     pl = unary_union([play[q] for q in playt.query(big)]).difference(unary_union([road, allb.buffer(.5), wat])).intersection(big)
     pi = unary_union([pitch[q] for q in pitcht.query(big)]).difference(unary_union([road, allb, wat, pl])).intersection(big)
     FOOT = FOOT.difference(pl); DIRT = unary_union(dirt + [r['l'].buffer(r['stream'] + 2.6).intersection(big) for r in RAVINE.values() if r['l'].intersects(big)]).difference(unary_union([road, FOOT, pl, pi, allb, wat])).intersection(big)
+    MUDS = RUT = Polygon(); G = {'grid_size': 0.01}; flat_ = lambda g: shapely.MultiPolygon(polys(g))         # many small shapes that touch each other need a grid
+    if len(mudt.query(big)):
+        MUDS = flat_(shapely.intersection(flat_(shapely.difference(shapely.union_all([MUD[q] for q in mudt.query(big)], **G), shapely.union_all([flat_(g) for g in (road, FOOT, pl, pi, allb.buffer(.5), wat)], **G), **G)), big, **G))
+        RUT = flat_(shapely.intersection(shapely.union_all([RUTS[q] for q in rutt.query(big)], **G), MUDS, **G)); DIRT = flat_(shapely.difference(flat_(DIRT), MUDS, **G))
     cut = [LineString([w['a'], w['b'], w['b'] + w['in'] * w['return']]).buffer(0.2, cap_style='flat', join_style='mitre') for w in walls]
-    if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb)]
-    hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + cut); inner = allb.buffer(-0.4)
-    layers = {'street': (road.intersection(STREET), 0.0), 'yard': (road.difference(STREET), 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
+    if snap: STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT = [unary_union(polys(shapely.set_precision(unary_union(polys(shapely.make_valid(g))), 0.001))) for g in (STREET, road, FOOT, pl, pi, DIRT, wat, allb, MUDS, RUT)]
+    hard = unary_union([road, FOOT, pl, pi, DIRT, wat] + cut + ([MUDS] if TOWN else [])); inner = allb.buffer(-0.4)
+    layers = {'street': (road.intersection(STREET), 0.0), 'yard': (road.difference(STREET), 0.0), 'foot': (FOOT.difference(inner), CURB), 'play': (pl, CURB), 'pitch': (pi, CURB), 'dirt': (DIRT, CURB), 'mud': (shapely.difference(MUDS, RUT, grid_size=0.01), CURB), 'rut': (RUT, CURB), 'water': (wat.difference(inner), 0.0), 'grass': (big.difference(hard).difference(inner), CURB)}
     info['layers'] = []
     for name, (g, up) in layers.items():
         m = drape(g.intersection(tile), up, ox, oy)
@@ -609,7 +658,7 @@ def make_tile(key, snap=False):
     if near_gorge((ox, oy, ox + TILE, oy + TILE)):
         a = np.arange(SUB + 1) * 0.5; X, Y = np.meshgrid(ox + a, oy + TILE - a); pk.add('cut', np.round(gorge(X, Y) * 20), 'u1')
     img = Image.new('L', (SUB, SUB), 0); dr = ImageDraw.Draw(img)
-    paint(dr, unary_union([road, FOOT, pl, pi, DIRT, wat] + cut).buffer(0.2), 1, 0, 2, 0)
+    paint(dr, unary_union([road, FOOT, pl, pi, DIRT, wat] + cut + ([MUDS] if TOWN else [])).buffer(0.2), 1, 0, 2, 0)
     for b in bs: paint(dr, b['p'].buffer(0.6), 1, 1, 2, 0)
     pk.add('mask', np.asarray(img), 'u1')
     # buildings belong to the tile of their center
@@ -623,7 +672,7 @@ def make_tile(key, snap=False):
         pt_ = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]
         if str(b['id']) in fix.get('houses', {}):
             own_house, bl, vol = custom_house(b, ox, oy, by); info['blocks'] += bl; ys = [float(hy(*c)) for c in q.exterior.coords]
-            info['buildings'].append({'id': b['id'], 'style': 'custom', 'levels': b['lv'], 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': [], **own_house, 'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, orient(b['p'], 1.0), near_ent(b['p']))]}); far += [(g, y0, y1, col, b['id']) for g, y0, y1, col in vol]; continue
+            info['buildings'].append({'id': b['id'], 'style': 'custom', 'levels': b['lv'], 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': [], **own_house, 'doors': [] if 'porches' in own_house else [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, orient(b['p'], 1.0), near_ent(b['p']))]}); far += [(g, y0, y1, col, b['id']) for g, y0, y1, col in vol]; continue
         s = b.get('extra') or fix.get('looks', {}).get(str(b['id']))
         if s:
             ground, level, col = LOOKS[s['look']]; lv = s.get('levels', b['lv']) if s['look'] != 'brick' else 1; ys = [float(hy(*c)) for c in q.exterior.coords]; pt = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]; hw_, ds = look_house(b, b['p'], s)
@@ -645,8 +694,9 @@ def make_tile(key, snap=False):
         else:
             st, lv = style_of(b); roof = [[round(z, 2) for z in (x - ox, y - oy)] for s in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(s, 1.0).exterior.coords)[:3]]
             ys = [float(hy(*c)) for c in q.exterior.coords]
-            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **({'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q))]} if st == 'tower' else {})}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
+            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **(pitched(b, q, ox, oy) if TOWN and st == 'cottage' else {}), **({'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q))]} if st == 'tower' else {})}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
         far.append((q, by - 3, top, st, b['id']))
+    if fix.get('monuments'): info['monuments'] = [{'kind': m['kind'], 'x': round(m['at'][0] - ox, 2), 'y': round(float(hy(*m['at'])) + CURB, 2), 'z': round(oy - m['at'][1], 2), 'turn': m['turn']} for m in fix['monuments'] if mine(*m['at'])]
     # fences
     info['fences'] = []; stop = unary_union([road.buffer(0.4), allb.buffer(0.4), FOOT.buffer(0.2), wat]); fl = []
     for q in bart.query(tile):
@@ -670,7 +720,7 @@ def make_tile(key, snap=False):
     for g in pk_near + own_near:
         c = g.centroid
         if not mine(c.x, c.y) or g.area > 9000: continue
-        r = g.minimum_rotated_rectangle; e = list(r.exterior.coords); wd = min(math.dist(e[0], e[1]), math.dist(e[1], e[2])); strip = any(g is o for o in own[2:])
+        r = g.minimum_rotated_rectangle; e = list(r.exterior.coords); wd = min(math.dist(e[0], e[1]), math.dist(e[1], e[2])); strip = any(g is o for o in strips)
         zone = g.buffer(1.1).difference(Polygon() if strip else keep).difference(mid); s = g.simplify(1.2)
         if zone.is_empty or s.geom_type != 'Polygon': continue
         shapely.prepare(zone); cc = list(s.exterior.coords); ccw = s.exterior.is_ccw
@@ -688,10 +738,13 @@ def make_tile(key, snap=False):
                     # The ground in front, behind, right and left. A car park can go over the edge of its tile, so the game can not look it up there.
                     at_ = [(x + si * 1.35, y - co * 1.35), (x - si * 1.35, y + co * 1.35), (x + co * 0.8, y + si * 0.8), (x - co * 0.8, y - si * 0.8)]
                     car_y.append([float(hy(*q)) + (0 if g.covers(Point(q)) or road.covers(Point(q)) else CURB) for q in at_])
+    for (x, y), ang in PADS[key]:                 # on the soil, nose to the lawn or to the road
+        turn = ang + (math.pi if rnd.random() < .3 else 0); cars_.append((x - ox, oy - y, turn)); si, co = math.sin(turn), math.cos(turn)
+        car_y.append([float(hy(*q)) + CURB for q in ((x + si * 1.35, y - co * 1.35), (x - si * 1.35, y + co * 1.35), (x + co * 0.8, y + si * 0.8), (x - co * 0.8, y - si * 0.8))])
     if cars_: pk.add('cars', cars_, '<f4'); pk.add('car_y', car_y, '<f4')
     # trees: rows from the corrections, woods, single ones in the yards
     wd = unary_union([wood[q] for q in woodt.query(tile)]).intersection(tile) if len(woodt.query(tile)) else Polygon()
-    ban = unary_union([road.buffer(1.5), FOOT.buffer(0.9), pl.buffer(1), pi.buffer(1.5), DIRT.buffer(0.7), allb.buffer(4.5), fl, wat.buffer(1.5)] + [w['l'].buffer(w['hw'] + 2) for w in deck] + [c.buffer(1) for c in cut]); shapely.prepare(ban); shapely.prepare(wd)
+    ban = unary_union([road.buffer(1.5), FOOT.buffer(0.9), pl.buffer(1), pi.buffer(1.5), DIRT.buffer(0.7), allb.buffer(4.5), fl, wat.buffer(1.5)] + [w['l'].buffer(w['hw'] + 2) for w in deck] + [c.buffer(1) for c in cut] + [Point(m['at']).buffer(m['clear']) for m in fix.get('monuments', [])] + ([MUDS.buffer(1)] if TOWN else [])); shapely.prepare(ban); shapely.prepare(wd)
     tr, gr = [], {}
     def plant(x, y, gap):
         ci, cj = int(x // 8), int(y // 8)

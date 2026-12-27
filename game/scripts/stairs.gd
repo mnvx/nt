@@ -35,7 +35,9 @@ const LOOKS := [
 	{"kind": 2, "wall": Color(0.5, 0.68, 0.76), "base": Color(0.28, 0.16, 0.13), "bars": Color(0.05, 0.05, 0.055), "rail": Color(0.33, 0.17, 0.08)},
 	{"kind": 0, "wall": Color(0.62, 0.76, 0.6), "base": Color(0.34, 0.47, 0.36), "bars": Color(0.66, 0.78, 0.62), "rail": Color(0.5, 0.16, 0.08)},
 	{"kind": 2, "wall": Color(0.86, 0.76, 0.52), "base": Color(0.36, 0.1, 0.08), "bars": Color(0.04, 0.04, 0.045), "rail": Color(0.28, 0.13, 0.07)},
+	{"kind": 0, "wall": Color(0.36, 0.58, 0.78), "base": Color(0.24, 0.36, 0.5), "bars": Color(0.34, 0.54, 0.72), "rail": Color(0.4, 0.2, 0.12)},      # only for houses that ask for it
 ]
+const COMMON := 8                      # so many of them go to any house
 const LEAVES := [Color(0.24, 0.12, 0.09), Color(0.12, 0.12, 0.13), Color(0.25, 0.17, 0.12), Color(0.17, 0.2, 0.19), Color(0.27, 0.1, 0.08)]
 
 static var all: Array[Stairs] = []     # in the scene now
@@ -47,6 +49,7 @@ var level := 2.8
 var levels := 12
 var look := 0
 var number := 0                        # makes the traces on the walls of every entrance different
+var dirty := false                     # many writings, soot on the ceilings, cans with cigarette ends
 var flip := false                      # everything is mirrored, the flights are to the left
 var wings := Vector2(WING, WING)
 var picture := ""                      # the door is a part of this painting
@@ -71,7 +74,9 @@ func setup(mats: Dictionary, at: Transform3D, id: int) -> void:
 	_mats = mats
 	number = id
 	transform = at
-	look = posmod(hash(number), LOOKS.size())
+	var town: Dictionary = World.spec.get("stairs", {})
+	dirty = town.get("dirty", false)
+	look = int(town.get("looks", {}).get(str(number / 8), posmod(hash(number), COMMON)))
 	add_child(_leaf)
 	var side := -1.0 if flip else 1.0
 	_leaf.position = Vector3(-DOOR.x / 2 * side, 0, face)
@@ -785,26 +790,33 @@ func _ground_floor(o: float, m: float, s: float, _b_top: Callable) -> void:
 
 ## One picture of tex/stair_marks.png on a wall. `o`: its lower left corner, `u`: to the right along the wall, with the slope of a flight.
 func _mark(cell: int, o: Vector3, u: Vector3, n: Vector3, w: float, h: float, mirrored := false, strength := 1.0, turned := false) -> void:
-	var a := o + n * (0.004 + 0.0004 * (cell % 4))
-	var up := Vector3.UP * h
+	_stick("marks", Rect2(cell % 4 / 4.0 + 0.002, cell / 4 / 4.0 + 0.002, 0.246, 0.246), cell % 4, o, u, Vector3.UP, n, w, h, mirrored, strength, turned)
+
+## The same for tex/stair_words.png: 4 x 8 pictures, twice as wide as high.
+func _word(cell: int, o: Vector3, u: Vector3, up: Vector3, n: Vector3, w: float, strength: float) -> void:
+	_stick("words", Rect2(cell % 4 / 4.0 + 0.001, cell / 4 / 8.0 + 0.001, 0.248, 0.123), 4 + cell % 5, o, u, up, n, w, w / 2, false, strength, false)
+
+func _stick(mat: String, part: Rect2, layer: int, o: Vector3, u: Vector3, high: Vector3, n: Vector3, w: float, h: float, mirrored: bool, strength: float, turned: bool) -> void:
+	var a := o + n * (0.004 + 0.0004 * layer)
+	var up := high * h
 	# A little less than the cell, so that the next one does not shine through.
-	_b.quad("marks", a, a + u * w, a + u * w + up, a + up, Color(1, 1, 1, strength), Rect2(cell % 4 / 4.0 + 0.002, cell / 4 / 4.0 + 0.002, 0.246, 0.246))
+	_b.quad(mat, a, a + u * w, a + u * w + up, a + up, Color(1, 1, 1, strength), part)
 	if mirrored != flip:                       # the whole mesh of a mirrored house is turned over later, the letters must stay readable
-		var uv: PackedVector2Array = _b._data["marks"][4]
+		var uv: PackedVector2Array = _b._data[mat][4]
 		var k := uv.size() - 4
 		for q: int in [0, 2]:
 			var t := uv[k + q]
 			uv[k + q] = uv[k + q + 1]
 			uv[k + q + 1] = t
-		_b._data["marks"][4] = uv
+		_b._data[mat][4] = uv
 	if turned:                                 # upside down
-		var uv: PackedVector2Array = _b._data["marks"][4]
+		var uv: PackedVector2Array = _b._data[mat][4]
 		var k := uv.size() - 4
 		for q: int in [0, 1]:
 			var t := uv[k + q]
 			uv[k + q] = uv[k + 3 - q]
 			uv[k + 3 - q] = t
-		_b._data["marks"][4] = uv
+		_b._data[mat][4] = uv
 
 ## Scuffs from furniture, scratches, chips and sometimes a half erased writing between landing `i` and the next one.
 func _marks_mesh(i: int) -> ArrayMesh:
@@ -861,7 +873,13 @@ func _marks_mesh(i: int) -> ArrayMesh:
 			place.call(4 + r.randi() % 3, size, size, base + steep, 1.4, 1.0)
 		for k in _some(r, 0.45 * q[4]):
 			place.call(13, r.randf_range(0.7, 1.4), r.randf_range(0.6, 1.0), 0.6, 1.8, r.randf_range(0.5, 1.0))
-		if length > 0.8 and r.randf() < (0.2 if i < 4 else 0.12):
+		if dirty:
+			# Names, love and the rest. The most of it is where people sit: by the windows and on the ground floor.
+			for k in _some(r, 0.5 + length * (2.4 if i == 0 or q[4] == 1.2 else 1.6)):
+				var w := minf(r.randf_range(0.35, 1.0), length)
+				var lo := base + 0.45 + steep
+				_word(r.randi() % WORDS, o + slope * r.randf_range(0.0, length - w) + Vector3.UP * r.randf_range(lo, maxf(lo, 2.05 - w / 2)), slope, Vector3.UP, n, w, r.randf_range(0.8, 1.0))
+		elif length > 0.8 and r.randf() < (0.2 if i < 4 else 0.12):
 			var w := r.randf_range(0.5, 0.8)
 			place.call(8 + r.randi() % 5, w, w, 1.0 + steep, 2.0, r.randf_range(0.5, 0.9))
 		if length > 0.6 and q[3] == 0.0 and r.randf() < (0.5 if i == 0 else 0.1):
@@ -878,11 +896,55 @@ func _marks_mesh(i: int) -> ArrayMesh:
 					# The left wing ends at the left side of its wall, the left flight at the right side; on the right it is the other way round.
 					var o := Vector3(x, r.randf_range(base + 0.1, 1.5 - h), H)
 					_mark(7, o if e[0] else o - e[1] * w, e[1], e[2], w, h, e[0], r.randf_range(0.8, 1.0), r.randf() < 0.5)
+	if dirty:
+		_dirt(i, xl, xr, up, m, r)
 	if not last and r.randf() < 0.22:          # water came through the ceiling
 		var under := (_m[i + 1] - _f[i] if i + 2 < _f.size() else up + TALL + THICK) - THICK
 		var w := r.randf_range(0.6, 1.0)
 		_mark(14, Vector3(X0, under - 0.7, FRONT), Vector3.FORWARD, Vector3.RIGHT, w, 0.7, false, 0.9)
 	return _done()
+
+const WORDS := 28                      # pictures with words, soot is after them
+
+## Traces of lighters on the ceilings, and cans with cigarette ends.
+func _dirt(i: int, xl: float, xr: float, up: float, m: float, r: RandomNumberGenerator) -> void:
+	var last := i == _f.size() - 1
+	var spots := []                            # ceilings: x, x, z, z, height
+	spots.append([xl, xr, BACK, H, TALL if last else up - THICK])
+	if not last and i + 2 < _f.size():
+		spots.append([X0, X1, M, FRONT, _m[i + 1] - _f[i] - THICK])
+	for q: Array in spots:
+		for k in _some(r, 2.4):
+			var w := r.randf_range(0.35, 0.8)
+			var o := Vector3(r.randf_range(q[0] + 0.05, q[1] - w - 0.05), q[4], r.randf_range(q[2] + 0.05, q[3] - w / 2 - 0.05))
+			_word(WORDS + r.randi() % 4, o, Vector3.RIGHT, Vector3.BACK, Vector3.DOWN, w, r.randf_range(0.65, 1.0))
+	if r.randf() < 0.55:
+		_can(Vector3(xl + 0.16, 0, H - 0.16), r)
+	if not last:
+		if r.randf() < 0.65:
+			_can(Vector3(-0.08 if r.randf() < 0.5 else 1.48, m + 0.853, -0.3), r)
+		if r.randf() < 0.45:
+			_can(Vector3(X0 + 0.3, m, FRONT - 0.14), r)
+
+## A tin can or a jar for coffee, full of ash. Not everybody hits it.
+func _can(o: Vector3, r: RandomNumberGenerator) -> void:
+	var wide := r.randf_range(0.036, 0.05)
+	var high := r.randf_range(0.075, 0.12)
+	var label: Color = [Color(0.55, 0.55, 0.54), Color(0.35, 0.16, 0.08), Color(0.5, 0.1, 0.08), Color(0.16, 0.3, 0.42), Color(0.6, 0.52, 0.2)][r.randi() % 5]
+	for i in 10:
+		var a := Vector3(cos(TAU * i / 10), 0, -sin(TAU * i / 10)) * wide
+		var c := Vector3(cos(TAU * (i + 1) / 10), 0, -sin(TAU * (i + 1) / 10)) * wide
+		for q: Array in [[0.0, 0.12, Color(0.6, 0.6, 0.58)], [0.12, 0.88, label], [0.88, 1.0, Color(0.6, 0.6, 0.58)]]:
+			_b.quad("plain", o + a + Vector3.UP * high * q[0], o + c + Vector3.UP * high * q[0], o + c + Vector3.UP * high * q[1], o + a + Vector3.UP * high * q[1], q[2])
+		_b.quad("plain", o + c + Vector3.UP * high * 0.7, o + a + Vector3.UP * high * 0.7, o + a + Vector3.UP * high, o + c + Vector3.UP * high, Color(0.3, 0.3, 0.29))
+		_b.tri("plain", o + Vector3.UP * high * 0.8, o + a + Vector3.UP * high * 0.8, o + c + Vector3.UP * high * 0.8, Color(0.16, 0.155, 0.15))
+	for i in r.randi_range(4, 9):
+		var inside := i < 5
+		var a := r.randf() * TAU
+		var at := o + (Vector3(cos(a), 0, sin(a)) * wide * r.randf_range(0.1, 0.7) + Vector3.UP * high * 0.95 if inside else Vector3(cos(a), 0, sin(a)) * r.randf_range(0.06, 0.12) + Vector3.UP * 0.005)
+		var turn := Basis(Vector3.UP, r.randf() * TAU) * Basis(Vector3.RIGHT, r.randf_range(0.5, 1.3) if inside else 0.0)
+		_b.box("plain", at, Vector3(0.008, 0.008, 0.02), Color(0.85, 0.84, 0.8), turn)
+		_b.box("plain", at + turn * Vector3(0, 0, 0.02), Vector3(0.008, 0.008, 0.022), Color(0.78, 0.48, 0.2), turn)
 
 static func _some(r: RandomNumberGenerator, mean: float) -> int:
 	return int(mean + r.randf())

@@ -9,6 +9,7 @@ uniform float tone_mix = 0.5;
 uniform float bright = 1.0;
 uniform float is_grass = 0.0;
 uniform float patched = 0.0;
+uniform float wet = 0.0;      // puddles and shining mud
 uniform float calm = 0.0;     // takes the grain out of the asphalt
 varying vec3 wp;
 
@@ -30,7 +31,10 @@ void fragment() {
 	float patches = smoothstep(0.56, 0.6, texture(noise, p * vec2(0.021, 0.034) + 0.3).r);
 	col *= mix(1.0, 0.76, patches * patched);
 	ALBEDO = col;
-	ROUGHNESS = mix(0.75, 0.95, mid);
+	float pool = wet * smoothstep(0.42, 0.62, texture(noise, p * 0.17).r);
+	ALBEDO *= 1.0 - 0.45 * pool;
+	ROUGHNESS = mix(mix(0.75, 0.95, mid), 0.12, pool);
 	SPECULAR = 0.35;
 	NORMAL_MAP = texture(normal_map, p * scale).rgb;
+	NORMAL_MAP_DEPTH = 1.0 - 0.8 * pool;
 }

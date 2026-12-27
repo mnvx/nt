@@ -101,3 +101,42 @@ flow = np.clip(noise(C, 6)[:1] * 1.7 - .35, 0, 1); put(14, (132, 106, 62), np.cl
 edge = np.minimum(np.minimum(xx - .16, .84 - xx), np.minimum(yy - .1, .9 - yy)) + (noise(C, 7) - .5) * .3; paper = np.clip(edge * 40, 0, 1) * np.clip((noise(C, 4) - .38) * 25, 0, 1)
 text = ((yy * 14 % 1) < .3) & (np.abs(xx - .5) < .27) & (noise(C, 30, 1) > .35); put(15, np.where(text[..., None], (120, 118, 116), (206, 202, 188)) * (.88 + .12 * noise(C, 5))[..., None], paper * .92)      # what is left of an advertisement
 sheet.save(OUT + 'stair_marks.png')
+
+# --- stair_words.png: what people write in the entrances of a small town, 4 x 8 cells of 512 x 256. The last row is soot from lighters. ---
+rng = np.random.default_rng(52); CW, CH = 512, 256; words = Image.new('RGBA', (CW * 4, CH * 8), (60, 55, 60, 0))
+G.update({'Г': [[(0, 1), (0, 0), (.85, 0)]], 'З': [[(.1, .12), (.5, 0), (.85, .22), (.45, .47), (.9, .75), (.5, 1), (.05, .87)]], 'Х': [[(0, 0), (.9, 1)], [(.9, 0), (0, 1)]], 'Ш': [[(0, 0), (0, 1), (1, 1), (1, 0)], [(.5, 0), (.5, 1)]],
+          'Ю': [[(0, 0), (0, 1)], [(0, .5), (.35, .5)], [(.65, 0), (.38, .3), (.38, .7), (.65, 1), (.95, .7), (.95, .3), (.65, 0)]], 'Ь': [[(.1, 0), (.1, 1), (.65, 1), (.85, .77), (.65, .52), (.1, .52)]], 'Ч': [[(0, 0), (.05, .5), (.8, .5)], [(.85, 0), (.85, 1)]],
+          'Ё': [[(.9, 0), (0, 0), (0, 1), (.9, 1)], [(0, .5), (.7, .5)], [(.25, -.2), (.27, -.17)], [(.65, -.2), (.67, -.17)]], 'Щ': [[(0, 0), (0, 1), (.9, 1), (.9, 0)], [(.45, 0), (.45, 1)], [(.9, 1), (1.05, 1.2)]], 'Ф': [[(.5, -.1), (.5, 1.1)], [(.5, .15), (.1, .3), (.1, .6), (.5, .75), (.9, .6), (.9, .3), (.5, .15)]],
+          '=': [[(.1, .35), (.9, .35)], [(.1, .65), (.9, .65)]], '!': [[(.4, 0), (.4, .7)], [(.4, .95), (.42, 1)]], '0': [[(.5, 0), (.1, .3), (.1, .7), (.5, 1), (.9, .7), (.9, .3), (.5, 0)]], '4': [[(.7, 1), (.7, 0), (0, .65), (.95, .65)]], '2': [[(.05, .2), (.45, 0), (.85, .25), (0, 1), (.95, 1)]],
+          '<': [[(.5, 1), (0, .45), (.05, .1), (.3, 0), (.5, .25), (.7, 0), (.95, .1), (1, .45), (.5, 1)]]})      # < is a heart
+SAY = ['ТУТ БЫЛ|ВОВАН', 'ТУТ БЫЛ|СЕРЫЙ', 'ТУТ БЫЛ ДИМОН', 'ТУТ БЫЛА|НАСТЯ', 'ЗДЕСЬ БЫЛ|ТОЛЯН', 'Я ЛЮБЛЮ|КАТЮ', 'Я ЛЮБЛЮ|ЛЕНУ', 'Я ЛЮБЛЮ СВЕТУ', 'ЛЮБЛЮ|НАТАШКУ <', 'АНЯ Я ТЕБЯ|ЛЮБЛЮ!', 'КОЛЯН КОЗЁЛ', 'САНЯ|КОЗЁЛ', 'ЛЁХА КОЗЁЛ!', 'ВИТЁК|КОЗЁЛ',
+       'САША+МАША|=ЛЮБОВЬ', 'РОМА+ОЛЯ|=ЛЮБОВЬ', 'ДИМА+ИРА=|ЛЮБОВЬ', 'ПАША+ЮЛЯ|=ЛЮБОВЬ', 'АНДРЕЙ+ТАНЯ|=ЛЮБОВЬ', 'СЕРЁГА+ЛЕНА|=ЛЮБОВЬ', 'ЦОЙ ЖИВ', 'ЧЕХОВ', 'ВЕНЮКОВО', 'СЕКТОР|ГАЗА', 'ДМБ 2004', 'АРИЯ', 'СВЕТА+<', 'КОСТЯ ЛОХ']
+INK = [(14, 14, 18), (14, 14, 18), (16, 22, 70), (14, 14, 18), (138, 22, 26), (24, 84, 48), (214, 210, 200), (52, 38, 34)]      # markers, pens, a nail
+def soft(k, cells, octaves=3):
+    return noise(512, cells, octaves)[k % 2 * CH:k % 2 * CH + CH]
+def cell(k, rgb, alpha):
+    im = np.zeros((CH, CW, 4)); im[..., :3] = rgb; im[..., 3] = np.clip(alpha, 0, 1) * 255; words.paste(Image.fromarray(im.astype(np.uint8)), (k % 4 * CW, k // 4 * CH))
+wy, wx = np.mgrid[0:CH, 0:CW]; edge_ = np.clip(np.minimum(np.minimum(wx, CW - 1 - wx), np.minimum(wy, CH - 1 - wy)) / 10, 0, 1)
+def write(text, size, shake):
+    im = Image.new('L', (CW * 2, CH * 2), 0); d = ImageDraw.Draw(im); rows = text.split('|'); n = max(map(len, rows)); w = .88 * CW * 2 / n; h = min(w * 1.55, CH * 2 * (.56 if len(rows) == 1 else .3)); w = min(w, h * .95); lean = rng.uniform(-.18, .1); climb = rng.uniform(-.05, .03)
+    for row, word in enumerate(rows):
+        x0 = (CW * 2 - w * len(word)) / 2 + rng.uniform(-.3, .3) * w * (len(word) < n)
+        for i, ch in enumerate(word):
+            ox = x0 + w * i + rng.normal(0, w * .03); oy = CH + (row - len(rows) / 2) * h * 1.5 + h * .25 + rng.normal(0, h * .05) + climb * (ox - CW); z = rng.uniform(.88, 1.1)
+            for s in G.get(ch, []):
+                q = [(ox + (x * .74 - y * lean) * w * z + rng.normal(0, shake), oy + y * h * z + rng.normal(0, shake)) for x, y in s]; d.line(q, fill=240, width=size * 2, joint='curve')
+                for x, y in (q[0], q[-1]): d.ellipse([x - size, y - size, x + size, y + size], fill=240)
+    return im
+for k, text in enumerate(SAY):
+    rgb = INK[rng.integers(len(INK))]; pen = rgb in ((16, 22, 70), (214, 210, 200)); im = write(text, int(rng.integers(4, 6)) if pen else int(rng.integers(8, 13)), 2.2); ink = np.asarray(im.resize((CW, CH), Image.LANCZOS)) / 255
+    wipe = np.clip(soft(k, 3) * 2.6 - (.6 if k % 5 == 1 else -.1), .15, 1); smear = np.asarray(im.resize((CW, CH)).filter(ImageFilter.GaussianBlur(8))) / 255
+    cell(k, rgb, (ink * wipe * np.clip(soft(k, 40, 2) * 1.9 + .1, 0, 1) * .92 + smear * (1 - wipe) * .3) * edge_)
+for k in range(28, 32):                        # a flame held to the whitewash: black in the middle, brown smoke around, or a word written with smoke
+    a = np.zeros((CH, CW))
+    if k == 31: im = write('ЦОЙ', 17, 5).resize((CW, CH)); a = np.asarray(im.filter(ImageFilter.GaussianBlur(5))) / 255 * 1.0 + np.asarray(im.filter(ImageFilter.GaussianBlur(16))) / 255 * .8
+    else:
+        for i in range((1, 3, 5)[k - 28]):
+            x, y, r_ = rng.uniform(120, CW - 120), rng.uniform(90, CH - 90), rng.uniform(26, 58) * (1.3 if k == 28 else .9); t = rng.uniform(0, 3); u, v = (wx - x) * np.cos(t) + (wy - y) * np.sin(t), (wy - y) * np.cos(t) - (wx - x) * np.sin(t); q = np.hypot(u / r_, v / r_ / rng.uniform(.6, .95))
+            a = np.maximum(a, np.clip(1.25 - q, 0, 1) ** 1.2 + .4 * np.clip(1.9 - q, 0, 1) ** 2 * .6)
+    a = np.clip(a * (.6 + .6 * soft(k, 9)), 0, 1); core = np.clip(a * 1.3 - .3, 0, 1)[..., None]; cell(k, np.array([46, 34, 24]) * (1 - core) + np.array([12, 11, 11]) * core, a * .93 * edge_)
+words.save(OUT + 'stair_words.png')

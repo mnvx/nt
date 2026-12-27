@@ -2,6 +2,40 @@ extends Node
 ## Runs in the container only: saves pictures from fixed places and checks driving and walking.
 ## Start: godot --path game -- --shot [--drive] [--out=<folder>] [--only=<name>]
 
+## The same for Chekhov.
+const CHEKHOV := [
+	["c_start", [-30.5, -4.5, 2.2], [0, 0, 5.0], 1, 2],
+	["c_car", [-20.5, -7.5, 1.7], [-22.8, -3.3, 0.7], 1, 2],
+	["c_stele", [-9, -1.5, 1.7], [0, 0, 7.0], 1, 2],
+	["c_stele_back", [12, 9, 1.7], [0, 0, 7.0], 0, 2],
+	["c_above", [-60, -50, 45], [0, 10, 0], 1, 2],
+	["c_night", [-30.5, -4.5, 2.2], [0, 0, 5.0], 3, 2],
+	["c_52", [205, 215, 2.0], [185, 185, 7], 1, 2],
+	["c_52_back", [165, 150, 3.0], [181, 180, 7], 1, 2],
+	["c_52_above", [230, 250, 40], [185, 190, 3], 1, 2],
+	["c_49", [-370, 165, 2.0], [-350, 180, 7], 1, 2],
+	["c_49_back", [-310, 200, 2.0], [-338, 182, 7], 1, 2],
+	["c_mud", [170, 163, 1.9], [178, 171, 0.0], 1, 2],
+	["c_ruts", [177, 175.5, 1.5], [173, 178, 0.0], 1, 2],
+	["c_hit", [92, -188, 2.0], [99, -202, 0.5], 1, 2],
+	["c_lot", [-14, -22, 12], [-24, 2, 0], 1, 2],
+	["c_ruts2", [172, 166, 5.0], [178, 175, 0.0], 1, 2],
+	["c_order", [-9, -4, 9.5], [0, 0, 12.6], 1, 2],
+	["c_36", [-60, 140, 2.0], [-86, 160, 6], 1, 2],
+	["c_school8", [320, 185, 2.0], [280, 200, 6], 1, 2],
+	["c_school8_above", [330, 150, 50], [265, 210, 3], 1, 2],
+	["c_school9", [-130, 560, 2.0], [-170, 590, 5], 1, 2],
+	["c_porch8", [300, 185, 1.8], [287, 204, 2], 1, 2],
+	["c_porch9", [-147, 575, 1.8], [-170, 590, 2], 1, 2],
+	["c_school9_above", [-260, 520, 60], [-190, 610, 3], 1, 2],
+	["c_obelisk", [-448, 766, 1.7], [-439, 780, 5], 1, 2],
+	["c_tower", [88, 192, 1.8], [61, 167, 12], 1, 2],
+	["c_fountain", [28, 58, 2.2], [40, 64.5, 0.5], 1, 2],
+	["c_street", [66, -143, 2.0], [130, -252, 3], 1, 2],
+	["c_village", [-300, -250, 30], [-450, -350, 0], 1, 2],
+	["c_far", [30, -30, 80], [-900, 700, 0], 1, 2],
+]
+
 var kind := "lada"
 
 func _ready() -> void:
@@ -72,7 +106,7 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 	# Name, camera [east, north, height above the ground], target, time, quality.
-	for s: Array in [
+	for s: Array in CHEKHOV if World.city == "chekhov" else [
 		["home_evening", [22, 13, 1.7], [-20, 4, 6], 2, 2],
 		["home_day", [-34, 36, 5.0], [10, 2, 12], 1, 2],
 		["entrance_morning", [2, 15, 1.7], [-6, 3, 2.0], 0, 2],
@@ -193,8 +227,9 @@ func _drive(yard: Yard) -> void:
 	_key(KEY_W, true)
 	for i in 8:
 		await _wait(1.0)
+		yard.world.load_now(car.global_position)      # the game itself does not load tiles in this mode
 		print("gas %d s: %.0f km/h x=%.1f z=%.1f up=%.3f nose %.1f deg, road %.1f deg" % [i + 1, car.speed * 3.6, car.global_position.x, car.global_position.z, car.global_basis.y.y, rad_to_deg(asin(car.global_basis.z.y)), _slope(car)])
-		if car.global_position.x > 0:
+		if World.city == "moscow" and car.global_position.x > 0:
 			break
 		print("   heading %.1f deg" % rad_to_deg(car.global_rotation.y))
 	var yaw0 := car.global_rotation.y
@@ -285,7 +320,8 @@ func _shop(yard: Yard) -> void:
 
 ## Places near entrances, [east, north]: 33 k1, 22 k4, 22 k1, 15 k1, 35, a tower, 38 k1, 42, a house with 5 floors, rare shapes.
 const ENTRANCES := {"home": [-6, 9], "h224": [26, -236], "h221": [177, -240], "h15": [1019, 375], "vl35": [-57, -46], "tower": [265, -332], "vl38": [-231, -293], "vl42": [-225, -449],
-	"five": [-572, -1830], "mirror": [-4004, -1001], "left": [-3807, -831], "right": [-2681, -2185], "mirror_right": [-4008, -1683]}
+	"five": [-572, -1830], "mirror": [-4004, -1001], "left": [-3807, -831], "right": [-2681, -2185], "mirror_right": [-4008, -1683],
+	"c52": [185, 185], "c49": [-343, 181], "c36": [-86, 160], "c9": [185, 363]}         # the last ones are in Chekhov: 52, 49, 4 floors, 9 floors
 
 func _entrance(yard: Yard, name: String) -> Stairs:
 	var p := Vector3(ENTRANCES[name][0], 0, -ENTRANCES[name][1])
@@ -384,6 +420,7 @@ func _rooms(yard: Yard, out: String, only: String) -> void:
 		"p2": [Vector3(1.0, 1.66, -5.6), Vector3(0.9, 1.2, -1.0), 1], "p3": [Vector3(0.1, 1.75, -4.0), Vector3(0.7, 0.2, -0.6), 1],
 		"window": [Vector3(0.0, 1.66, -1.6), Vector3(0.9, 1.2, 0.0), 2], "last": [Vector3(-0.3, 1.66, -6.2), Vector3(1.2, 0.8, -2.0), -1],
 		"first": [Vector3(-0.4, 1.66, -6.3), Vector3(1.3, 1.0, -2.5), 0],
+		"sill": [Vector3(0.7, 1.75, -1.5), Vector3(0.7, 0.8, -0.3), 2], "ceil": [Vector3(0.7, 1.5, -6.3), Vector3(0.2, 2.55, -4.9), 1],
 		"nook": [Vector3(-0.3, 1.6, -0.6), Vector3(1.4, 1.2, -1.7), 0], "out": [Vector3(0, 1.66, -3.2), Vector3(0, 1.4, 0), 0]}
 	for name in only.split(","):
 		var q := name.split("_")          # in_<place>_<view>_<look>_<time>
@@ -592,11 +629,17 @@ func _wild(yard: Yard) -> void:
 			stuck = 0.0
 	print("wild 90 s: rolled over %d, worst lean %.1f deg, fastest %.0f km/h" % [over, worst, fastest * 3.6])
 
+func _place(which: String) -> Vector2:
+	for q: Dictionary in World.spec["cars"]:
+		if q["kind"] == which:
+			return Vector2(q["at"][0], q["at"][1])
+	return Vector2.ZERO
+
 ## Gets into each car from the place next to its door, drives off, stops and gets out.
 func _cars(yard: Yard) -> void:
 	await _wait(2.0)
 	for c in yard.cars:
-		print("cars %s: stands %.2f m from its place, fixed %s, up %.3f, tyre bottoms over ground %s" % [c.kind, Vector2(c.global_position.x, -c.global_position.z).distance_to({"lada": Vector2(-18.49, 18.62), "fusion": Vector2(-21.08, 18.07), "creta": Vector2(-23.67, 17.51)}[c.kind]), c.freeze, c.global_basis.y.y, c._wheels.map(func(w: VehicleWheel3D) -> String: return "%.3f" % (w.get_child(0).global_position.y - w.wheel_radius - Yard.ground_y(w.global_position.x, w.global_position.z)))])
+		print("cars %s: stands %.2f m from its place, fixed %s, up %.3f, tyre bottoms over ground %s" % [c.kind, Vector2(c.global_position.x, -c.global_position.z).distance_to(_place(c.kind)), c.freeze, c.global_basis.y.y, c._wheels.map(func(w: VehicleWheel3D) -> String: return "%.3f" % (w.get_child(0).global_position.y - w.wheel_radius - Yard.ground_y(w.global_position.x, w.global_position.z)))])
 	for c in yard.cars:
 		var rest: Array = yard.cars.filter(func(o: Car) -> bool: return o != c).map(func(o: Car) -> Vector3: return o.global_position)
 		yard.walker.global_position = c.global_position + c.global_basis.x * 1.32 + Vector3.UP * 0.3

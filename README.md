@@ -11,7 +11,14 @@ make install   # один раз: скачает Godot и соберёт кар�
 make start
 ```
 
-Нужен Python 3.10 или новее. После правок в `data/corrections/moscow.json` пересобери карту: `make map`.
+Второй город, Чехов (Венюково, улица Гагарина):
+
+```
+make install-chekhov
+make start-chekhov
+```
+
+Нужен Python 3.10 или новее. После правок в `data/corrections/moscow.json` пересобери карту: `make map`. Для Чехова: `chekhov.json` и `make map-chekhov`.
 
 ## Клавиши
 

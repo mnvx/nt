@@ -66,6 +66,8 @@ func _ground_materials() -> void:
 		"pitch": ["clean_asphalt", 2.0, Color(0.06, 0.2, 0.08), 0.9, 1.0],
 		"dirt": ["grass_ground", 3.0, Color(0.17, 0.125, 0.08), 0.75, 1.0],
 		"grass": ["grass_ground", 2.5, Color(0.085, 0.13, 0.04), 0.6, 1.0],
+		"mud": ["grass_ground", 1.7, Color(0.095, 0.068, 0.043), 0.85, 1.0],
+		"rut": ["clean_asphalt", 1.1, Color(0.042, 0.03, 0.02), 0.9, 1.0],
 	}
 	for layer: String in looks:
 		var look: Array = looks[layer]
@@ -78,8 +80,9 @@ func _ground_materials() -> void:
 		m.set_shader_parameter("tone", Vector3(look[2].r, look[2].g, look[2].b))
 		m.set_shader_parameter("tone_mix", look[3])
 		m.set_shader_parameter("bright", look[4])
-		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt"] else 0.55)
+		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud"] else 0.55)
 		m.set_shader_parameter("is_grass", 1.0 if layer == "grass" else 0.0)
+		m.set_shader_parameter("wet", {"rut": 1.0, "mud": 0.35}.get(layer, 0.0))
 		m.set_shader_parameter("patched", 1.0 if layer in ["street", "yard"] else 0.0)
 		mats["ground_" + layer] = m
 	mats["ground_water"] = _mat(Color(0.05, 0.09, 0.1), 0.06, 0.2)
@@ -118,6 +121,13 @@ func _make_materials() -> void:
 	mats["panel_light"] = _tex("concrete_wall_008", Color(0.74, 0.735, 0.71), 3.1, 0.7)
 	mats["beige"] = _tex("concrete_wall_008", Color(0.66, 0.6, 0.48), 3.1, 0.7)
 	mats["brick"] = _tex("concrete_wall_008", Color(0.42, 0.27, 0.21), 2.0)
+	mats["old_brick"] = _tex("glazed_brick", Color(0.46, 0.29, 0.22), 1.0, 0.7)
+	mats["old_brick"].roughness_texture = null
+	mats["steel"] = _mat(Color(0.42, 0.44, 0.46), 0.42, 0.45)
+	for k: String in ["stele", "order"]:
+		mats[k] = _mat(Color.WHITE, 0.45, 0.25)
+		mats[k].albedo_texture = load("res://tex/%s.png" % k)
+		mats[k].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mats["white"] = _tex("concrete_wall_008", Color(0.8, 0.8, 0.79), 3.0, 0.5)
 	mats["seam"] = _tex("concrete_wall_008", Color(0.7, 0.7, 0.69), 3.0, 0.4)
 	mats["tile"] = _tex("concrete_wall_008", Color(0.8, 0.79, 0.74), 1.4, 0.5)
@@ -196,6 +206,8 @@ func _make_materials() -> void:
 	mats["marks"].albedo_texture = load("res://tex/stair_marks.png")
 	mats["marks"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats["marks"].texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mats["words"] = mats["marks"].duplicate()
+	mats["words"].albedo_texture = load("res://tex/stair_words.png")
 	for k: Array in [["terrazzo", 1.0, 0.22], ["stair_tile", 0.8, 0.3]]:
 		mats[k[0]] = _mat(Color.WHITE, k[2])
 		mats[k[0]].albedo_texture = load("res://tex/%s.png" % k[0])

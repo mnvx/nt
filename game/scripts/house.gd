@@ -33,7 +33,24 @@ const KITS := {
 		"back": [["w2", 3.2], ["l", 3.4], ["w2", 3.2], ["w3", 3.2], ["w2", 3.2], ["l", 3.4], ["w2", 3.2]],
 		"wall": "beige", "accent": "white",
 	},
+	# The series 1-335 with 5 floors, by old pictures of Venyukovo on pastvu.com: white panels, painted balconies, two windows on every floor of an end wall.
+	"k335": {
+		"front": [["w3", 3.1], ["b", 3.1], ["w2", 2.0], ["sw", 2.2], ["w2", 2.0], ["b", 3.1], ["w3", 3.1]],
+		"back": [["w3", 3.1], ["b", 3.1], ["w2", 3.1], ["w2", 3.1], ["b", 3.1], ["w3", 3.1]],
+		"ends": [["x", 2.6], ["w2", 3.0], ["w2", 3.0], ["x", 2.6]],
+		"wall": "white", "accent": "white", "section": 18.6, "roof": "vents",
+	},
+	# Houses of the fifties and sixties with 3 or 4 floors, brick, with a hipped roof.
+	"k4": {
+		"front": [["w2", 3.0], ["b", 3.2], ["w2", 2.6], ["sw", 2.8], ["w2", 2.6], ["b", 3.2], ["w2", 3.0]],
+		"back": [["w2", 3.0], ["w2", 3.0], ["b", 3.2], ["w2", 2.0], ["b", 3.2], ["w2", 3.0], ["w2", 3.0]],
+		"ends": [["x", 2.0], ["w2", 3.0], ["w2", 3.0], ["x", 2.0]],
+		"wall": "old_brick", "accent": "white", "section": 20.4, "roof": "hip", "smooth": true,
+	},
 }
+## Balconies of Venyukovo: slabs in the colors of the old pictures.
+const SLABS := [Color(0.42, 0.56, 0.7), Color(0.75, 0.62, 0.4), Color(0.86, 0.86, 0.84), Color(0.5, 0.64, 0.5), Color(0.86, 0.86, 0.84), Color(0.66, 0.42, 0.34)]
+const TINPLATE := [Color(0.36, 0.16, 0.13), Color(0.2, 0.32, 0.24), Color(0.42, 0.42, 0.42), Color(0.5, 0.5, 0.49), Color(0.3, 0.2, 0.15), Color(0.2, 0.27, 0.38)]
 
 var _b := MeshBuilder.new()
 var _rng := RandomNumberGenerator.new()
@@ -43,7 +60,13 @@ var _accent := "accent"
 var _seam := "seam"
 var _frame := "frame"
 var _k := 1.0                     # width scale of the bays
+var _smooth := false              # no joints between panels
+var _paint := Color.WHITE         # of the walls
 var _holes: Array[Array] = []     # doors: the middle of the threshold and the direction out. Walls leave a hole there
+
+## How many entrances a long house has.
+static func sections_of(kit_name: String, length: float) -> int:
+	return maxi(1, roundi(length / KITS[kit_name].get("section", SECTION_W)))
 
 static func entrance_x(section: int, length: float, sections: int) -> float:
 	return -length / 2 + length / sections * (section + 0.5)
@@ -109,7 +132,8 @@ func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: 
 	_accent = kit["accent"]
 	_seam = kit.get("seam", "seam")
 	var niches: bool = kit.has("niches")
-	_k = length / (SECTION_W * sections)
+	_smooth = kit.has("smooth")
+	_k = length / (kit.get("section", SECTION_W) * sections)
 	var x0 := -length / 2
 	var step := length / sections
 	var top := PLINTH + levels * _h
@@ -122,6 +146,15 @@ func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: 
 			_facade(Vector3(x0 + (s + 1) * step, y, -depth / 2), Vector3.FORWARD, _ends(kit["back"], s == sections - 1, s == 0) if niches else kit["back"], level)
 		for side: Vector3 in [Vector3.RIGHT, Vector3.LEFT]:
 			var o := Vector3(side.x * length / 2, y, side.x * depth / 2)
+			if kit.has("ends"):
+				var sum := 0.0
+				for bay: Array in kit["ends"]:
+					sum += bay[1]
+				var was := _k
+				_k = depth / sum
+				_facade(o, side, kit["ends"], level)
+				_k = was
+				continue
 			for i in 4:
 				var p := o + Vector3.UP.cross(side) * depth / 4 * i
 				_face(_wall, p, side, 0, 0, depth / 4, _h, 0, _tint())
@@ -136,6 +169,15 @@ func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: 
 			var to := entrance_x(s, length, sections) - 1.7 if s < sections else length / 2 + 0.05
 			_b.quad("plinth", Vector3(x, PLINTH, z + 0.7), Vector3(to, PLINTH, z + 0.7), Vector3(to, PLINTH, z - 0.7), Vector3(x, PLINTH, z - 0.7))
 			x = to + 3.4
+	if kit.get("roof", "") == "hip":
+		var ring: Array[Vector3] = [Vector3(-length / 2, top, depth / 2), Vector3(length / 2, top, depth / 2), Vector3(length / 2, top, -depth / 2), Vector3(-length / 2, top, -depth / 2)]
+		var end := Vector3((length - depth) / 2, top + depth * 0.32, 0)
+		_pitched(ring, end * Vector3(-1, 1, 1), end, false, TINPLATE[_rng.randi() % 5])
+		for s in sections:
+			for x: float in [-4.0, 4.0]:
+				_b.box("brick", Vector3(entrance_x(s, length, sections) + x, top + 2.6, -depth / 4), Vector3(0.9, 3.4, 0.6))
+			_entrance(entrance_x(s, length, sections), depth / 2)
+		return
 	_b.box("roof", Vector3(0, top + 0.05, 0), Vector3(length, 0.1, depth))
 	for z: float in [-depth / 2, depth / 2]:
 		_b.box(_wall, Vector3(0, top + 0.3, z), Vector3(length + 0.2, 0.7, 0.25), Color(0.9, 0.9, 0.9))
@@ -148,6 +190,17 @@ func _long(kit: Dictionary, length: float, depth: float, levels: int, sections: 
 				_b.box(_wall, Vector3(entrance_x(s, length, sections), top + 0.9, z), Vector3(8.2 * _k, 0.6, 0.27))
 	for s in sections:
 		var ex := entrance_x(s, length, sections)
+		if kit.get("roof", "") == "vents":
+			# Chimneys of the ventilation, a hatch and an aerial. There is no lift.
+			for q: Array in [[-5.4, -1.5], [-1.8, 1.6], [5.0, -1.2]]:
+				_b.box("brick", Vector3(ex + q[0], top + 0.7, q[1]), Vector3(1.5, 1.3, 0.6))
+				_b.box("plinth", Vector3(ex + q[0], top + 1.4, q[1]), Vector3(1.8, 0.1, 0.9))
+			_b.box("roof", Vector3(ex + 2.0, top + 0.5, 2.0), Vector3(1.0, 0.8, 1.0))
+			_b.box("metal", Vector3(ex + 0.6, top + 2.4, -0.5), Vector3(0.05, 4.6, 0.05))
+			for y: float in [4.2, 4.5]:
+				_b.box("metal", Vector3(ex + 0.6, top + y, -0.5), Vector3(1.4, 0.03, 0.03))
+			_entrance(ex, depth / 2)
+			continue
 		# The lift room stands on the roof above each staircase, close to the front.
 		_b.box(_wall, Vector3(ex, top + 1.5, depth / 2 - 3.6), Vector3(6.5, 2.9, 5.5), Color(0.86, 0.86, 0.86))
 		_b.box("roof", Vector3(ex, top + 3.0, depth / 2 - 3.6), Vector3(6.8, 0.15, 5.8))
@@ -197,6 +250,13 @@ func _niche(p: Vector3, n: Vector3, w: float, level: int, left: bool) -> void:
 		_b.quad("white", b - deep * 0.25 - u * t, b - deep * 0.25 + u * t, a + u * t, a - u * t, c)
 
 ## rings: the outline and its holes in [east, north] meters, y: ground floor, low: lowest ground at the walls.
+## Village houses are small and there are many of them, so all houses of a tile go into one mesh.
+static func add_village(b: MeshBuilder, d: Dictionary) -> void:
+	var h := House.new()
+	h._b = b
+	h._rng.seed = int(d["id"]) % 100000
+	h._outline(d)
+
 static func build_outline(materials: Dictionary, d: Dictionary) -> ArrayMesh:
 	var h := House.new()
 	h._rng.seed = int(d["id"]) % 100000
@@ -209,10 +269,14 @@ func _custom(d: Dictionary) -> void:
 	var ground: float = d["ground"]
 	_h = d["level"]
 	_wall = "granite"
+	var school: bool = d.get("look", "") == "school"
+	_smooth = not school
 	_find_doors(d)
 	for q: Array in d.get("doors", []):
 		_look_door("custom", Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
-	_frame = "dark"
+	_frame = "frame" if school else "dark"
+	for q: Array in d.get("porches", []):
+		_school_porch(Vector3(q[0], y0, -q[1]), Vector3(q[2], y0, -q[3]), q[4])
 	for ring: Array in d["rings"]:
 		for i in ring.size():
 			var c: Array = ring[(i + 1) % ring.size()]
@@ -236,7 +300,10 @@ func _custom(d: Dictionary) -> void:
 			var x := 0.0
 			for bay: Array in w["bays"]:
 				var bw: float = bay[1] * length / sum
-				_shop(a + u * x, n, bw, ground)
+				if school:
+					_face("plinth", a + u * x, n, 0, 0, bw, ground, 0.02)
+				else:
+					_shop(a + u * x, n, bw, ground)
 				var tint := Color(bay[2][0], bay[2][1], bay[2][2]) if bay.size() > 2 else col
 				for level in levels + (2 if bay[0] == "lg" else 0):
 					_custom_bay(bay[0], a + u * x + Vector3.UP * (ground + level * _h), n, bw, level, levels, col, tint)
@@ -260,6 +327,20 @@ func _custom(d: Dictionary) -> void:
 		var roof: Array = part["roof"]
 		for i in range(0, roof.size(), 3):
 			_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
+
+## The main door of a school: glass under a long concrete canopy, on the wall a..e. It does not open.
+func _school_porch(a: Vector3, e: Vector3, share: float) -> void:
+	var u := (e - a).normalized()
+	var n := u.cross(Vector3.UP)
+	var o := a.lerp(e, share)
+	_slab("plinth", o + n * 2.0 + Vector3.UP * 0.1, n, Vector3(9.0, 1.4, 4.0))
+	_slab("plinth", o + n * 4.2 - Vector3.UP * 0.05, n, Vector3(9.0, 1.1, 0.4))
+	_slab("plinth", o + n * 4.6 - Vector3.UP * 0.2, n, Vector3(9.0, 1.1, 0.4))
+	_slab("white", o + n * 2.1 + Vector3.UP * 3.7, n, Vector3(10.0, 0.35, 4.6))
+	for x: float in [-4.4, 4.4]:
+		_slab("white", o + n * 3.9 + u * x + Vector3.UP * 2.1, n, Vector3(0.35, 3.0, 0.35))
+	_glazing(o - u * 3.0, n, 0, 0.82, 6.0, 3.3, 0.12, 6)
+	_face("frame", o - u * 3.0, n, 2.0, 1.75, 4.0, 1.9, 0.16)
 
 ## Ground floor: dark red panels, and glass with a door in the wider bays.
 func _shop(p: Vector3, n: Vector3, w: float, h: float) -> void:
@@ -295,6 +376,18 @@ func _custom_bay(kind: String, p: Vector3, n: Vector3, w: float, level: int, lev
 	var u := Vector3.UP.cross(n)
 	var k := _rng.randf_range(0.95, 1.0)
 	var c := Color(col.r * k, col.g * k, col.b * k)
+	if kind in ["rb", "sw"] or (kind == "x" and _frame == "frame"):
+		# A school: strips of windows, or a blank wall. Every bay can have its own color.
+		c = Color(tint.r * k, tint.g * k, tint.b * k)
+		if kind == "rb":
+			_window(p, n, w, w - 0.35, 1.9, c, 0.8)
+			_glazing(p, n, w / 2, 0.8, w - 0.18, 2.7, -0.1, 3)
+		elif kind == "sw" and level > 0:
+			_window(p, n, w, 0.9, 1.6, c)
+		else:
+			_face(_wall, p, n, 0, 0, w, _h, 0, c)
+		_joints(p, n, w)
+		return
 	match kind:
 		"w1":
 			_window(p, n, w, 0.95, 1.5, c)
@@ -374,6 +467,12 @@ func _outline(d: Dictionary) -> void:
 		"cottage":
 			plinth = 0.4
 			_wall = ["brick", "beige", "white"][int(d["id"]) % 3]
+			if d.has("pitch"):
+				# Village houses: brick, plaster, siding and painted boards.
+				var look: Array = [["old_brick", Color.WHITE], ["ribbed", Color(0.8, 0.76, 0.62)], ["ribbed", Color(0.42, 0.55, 0.42)], ["white", Color.WHITE], ["ribbed", Color(0.45, 0.58, 0.68)], ["ribbed", Color(0.5, 0.36, 0.24)], ["beige", Color.WHITE], ["old_brick", Color(0.85, 0.8, 0.75)]][int(d["id"]) / 3 % 8]
+				_wall = look[0]
+				_paint = look[1]
+				_h = 2.7
 		"hall":
 			_h = 3.5
 			_wall = "beige"
@@ -403,9 +502,18 @@ func _outline(d: Dictionary) -> void:
 			for level in levels:
 				for k in count:
 					_outline_bay(style, at.call(y0 + plinth + level * _h) + u * w * k, n, w, level, k, count)
+			if d.has("pitch"):
+				continue
 			_face(_wall, at.call(top), n, 0, 0, length, 0.6, 0.06, Color(0.85, 0.85, 0.85))
 			_face(_wall, at.call(top) + u * length - n * 0.25, -n, 0, 0, length, 0.6, 0.0, Color(0.7, 0.7, 0.7))
 			_b.quad(_wall, at.call(top + 0.6) + n * 0.06, at.call(top + 0.6) + u * length + n * 0.06, at.call(top + 0.6) + u * length - n * 0.25, at.call(top + 0.6) - n * 0.25)
+	if d.has("pitch"):
+		var q: Array = d["pitch"]
+		var corners: Array[Vector3] = []
+		for c: Array in d["rings"][0]:
+			corners.append(Vector3(c[0], top, -c[1]))
+		_pitched(corners, Vector3(q[0], top + q[4], -q[1]), Vector3(q[2], top + q[4], -q[3]), q[5] > 0, TINPLATE[int(d["id"]) / 5 % TINPLATE.size()])
+		return
 	var roof: Array = d["roof"]
 	for i in range(0, roof.size(), 3):
 		_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
@@ -482,7 +590,7 @@ func _slab(mat: String, at: Vector3, n: Vector3, size: Vector3, col := Color.WHI
 
 func _tint() -> Color:
 	var k := _rng.randf_range(0.9, 1.0)
-	return Color(k, k, k)
+	return Color(k, k, k) * _paint
 
 func _facade(p: Vector3, n: Vector3, bays: Array, level: int) -> void:
 	var u := Vector3.UP.cross(n)
@@ -517,6 +625,15 @@ func _facade(p: Vector3, n: Vector3, bays: Array, level: int) -> void:
 					_facade(p, n, [["w2", bay[1] / 2], ["w2", bay[1] / 2]], level)
 			"l":
 				_loggia(p, n, w)
+			"b":
+				_balcony(p, n, w, level)
+			"sw":
+				# The window of the staircase is between two floors.
+				if level > 0:
+					_window(p, n, w, 1.3, 1.25, _tint(), 0.1)
+				else:
+					_face(_wall, p, n, 0, 0, w, _h, 0, _tint())
+				_joints(p, n, w)
 			"st":
 				_stair(p, n, w, level)
 		p += u * w
@@ -566,7 +683,71 @@ func _face(mat: String, p: Vector3, n: Vector3, u0: float, v0: float, u1: float,
 	_b.quad(mat, o + u * u0 + Vector3.UP * v0, o + u * u1 + Vector3.UP * v0,
 		o + u * u1 + Vector3.UP * v1, o + u * u0 + Vector3.UP * v1, col)
 
+## A balcony on its own slab. Every family did something with it: glass, boards or nothing.
+func _balcony(p: Vector3, n: Vector3, w: float, level: int) -> void:
+	_window(p, n, w, 2.05, 1.45, _tint())
+	_joints(p, n, w)
+	if level == 0:
+		return
+	var u := Vector3.UP.cross(n)
+	var wide := minf(w - 0.2, 2.9)
+	var deep := 0.85
+	var o := p + u * w / 2 + n * deep / 2
+	_face("frame", p, n, w / 2 - 0.95, 0.1, w / 2 - 0.25, 0.9, 0.02)            # the door
+	_slab("plinth", o + Vector3.UP * 0.04, n, Vector3(wide, 0.14, deep), Color(1.5, 1.5, 1.48))
+	var kind := _rng.randf()
+	var col: Color = SLABS[_rng.randi() % SLABS.size()] if kind < 0.75 else Color(0.86, 0.86, 0.84)
+	for e: Array in [[o + n * (deep / 2 - 0.03), Vector3(wide, 0.92, 0.05)], [o - u * (wide / 2 - 0.03), Vector3(0.05, 0.92, deep)], [o + u * (wide / 2 - 0.03), Vector3(0.05, 0.92, deep)]]:
+		_slab("granite", e[0] + Vector3.UP * 0.6, n, e[1], col)
+	if kind < 0.45:
+		return
+	# Glazing and a small roof.
+	var front := p + u * (w - wide) / 2 + n * (deep - 0.03)
+	_glazing(front, n, 0, 1.06, wide, 2.45, 0.0, 4)
+	_glazing(p + u * (w - wide) / 2, -u, 0, 1.06, deep, 2.45, 0.0, 1)
+	_glazing(front + u * wide, u, 0, 1.06, deep, 2.45, 0.0, 1)
+	_slab("ribbed", o + Vector3.UP * 2.5 + n * 0.06, n, Vector3(wide + 0.15, 0.06, deep + 0.15), Color(0.6, 0.6, 0.58))
+
+## A roof with slopes from the walls to the ridge `a`..`z`. The ring goes from left to right for a person outside.
+## With gables the ridge reaches the end walls and the slopes at the ends stand upright, like walls.
+func _pitched(ring: Array[Vector3], a: Vector3, z: Vector3, gable: bool, col: Color) -> void:
+	var along := (z - a) * Vector3(1, 0, 1)
+	var long := along.length()
+	along = along / long if long > 0.01 else Vector3.RIGHT
+	var on := func(p: Vector3) -> Vector3: return a + along * clampf((p - a).dot(along), 0.0, long)
+	for i in ring.size():
+		var p := ring[i]
+		var q := ring[(i + 1) % ring.size()]
+		var u := (q - p).normalized()
+		var n := u.cross(Vector3.UP)
+		var ends := gable and absf(n.dot(along)) > 0.8
+		var rp: Vector3 = on.call(p)
+		var rq: Vector3 = on.call(q)
+		if ends:
+			# The wall goes up to the ridge.
+			var mid: Vector3 = (rp + rq) / 2
+			_b.tri(_wall, p, q, Vector3(mid.x, a.y, mid.z) + n * maxf(0.0, (p - mid).dot(n)), _paint * 0.95)
+			continue
+		var hang := 0.4
+		var fall := (a.y - p.y) / maxf(0.5, absf((rp - p).dot(n)))
+		var po := p + n * hang - Vector3.UP * hang * fall
+		var qo := q + n * hang - Vector3.UP * hang * fall
+		if gable:
+			po -= u * hang
+			qo += u * hang
+			rp += along * signf((rp - (a + z) / 2).dot(along)) * hang
+			rq += along * signf((rq - (a + z) / 2).dot(along)) * hang
+		var k := _rng.randf_range(0.92, 1.0)
+		if rp.distance_to(rq) < 0.05:
+			_b.tri("ribbed", po, qo, rq, col * k)
+			_b.tri("ribbed", qo, po, rq, col * 0.4)
+		else:
+			_b.quad("ribbed", po, qo, rq, rp, col * k)
+			_b.quad("ribbed", qo - Vector3.UP * 0.05, po - Vector3.UP * 0.05, rp - Vector3.UP * 0.05, rq - Vector3.UP * 0.05, col * 0.4)
+
 func _joints(p: Vector3, n: Vector3, w: float) -> void:
+	if _smooth:
+		return
 	_face(_seam, p, n, 0, 0, w, 0.07, 0.012)
 	_face(_seam, p, n, 0, 0, 0.07, _h, 0.012)
 
