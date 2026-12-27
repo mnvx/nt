@@ -203,7 +203,7 @@ static func build_outline(materials: Dictionary, d: Dictionary) -> ArrayMesh:
 	h._outline(d)
 	return h._b.build(materials)
 
-## A house from corrections.json, made by its photos.
+## A house from data/corrections, made by its photos.
 func _custom(d: Dictionary) -> void:
 	var y0: float = d["y"]
 	var ground: float = d["ground"]

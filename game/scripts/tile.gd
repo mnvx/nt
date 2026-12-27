@@ -76,7 +76,7 @@ func prepare(k: Vector2i, mats: Dictionary, shared: Dictionary) -> bool:
 	_mats = mats
 	_shared = shared
 	_rng.seed = hash(k)
-	var f := Tile.open("res://data/tiles/%d_%d.near" % [k.x, k.y])
+	var f := Tile.open(World.path("tiles/%d_%d.near" % [k.x, k.y]))
 	if f.is_empty():
 		return false
 	info = f[0]

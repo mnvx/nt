@@ -2,7 +2,7 @@ class_name Yard
 extends Node3D
 ## The game: the player, the car, light and quality. The city itself is in World and Tile,
 ## and its shapes come from game/data, which proto/world.py makes from open maps.
-## World axes: X east, Y up, Z south. The origin is the center of the house Vilisa Latsisa 33 k1.
+## World axes: X east, Y up, Z south. The origin and the start are in game/cities/<city>.json.
 
 const TIMES := ["Утро", "День", "Вечер", "Ночь"]
 const QUALITY := ["", "1 Плавно", "2 Красиво", "3 Максимум"]
@@ -39,14 +39,15 @@ static func axis(neg: Key, pos: Key) -> float:
 static func ground_y(x: float, z: float) -> float:
 	return World.ground_y(x, z)
 
-## A place in the world from map coordinates: meters east and north of the house, and above the ground.
+## A place in the world from map coordinates: meters east and north of the origin, and above the ground.
 static func at(east: float, north: float, up := 0.0) -> Vector3:
 	return Vector3(east, ground_y(east, -north) + up, -north)
 
-## The start of the straight part of the street, heading north-east, on the right lane.
+## The start of a straight part of a street, on the right lane. For the tests.
 static func street_start() -> Transform3D:
-	var dir := Vector3(35.1 + 82.9, 0, -(115.5 + 18.1)).normalized()
-	return Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.z)), at(-114.5, -58.5, 0.5))
+	var from: Array = World.spec["street"]["at"]
+	var to: Array = World.spec["street"]["to"]
+	return Transform3D(Basis(Vector3.UP, atan2(to[0] - from[0], from[1] - to[1])), at(from[0], from[1], 0.5))
 
 func _ground_materials() -> void:
 	var noise := NoiseTexture2D.new()
@@ -522,23 +523,25 @@ func _fit_picture() -> void:
 func _ready() -> void:
 	shot = OS.get_cmdline_user_args().has("--shot")
 	rng.seed = 33
+	World.choose_city()
 	_make_materials()
 	_ground_materials()
 	_make_sky()
 	world.setup(mats, _things())
 	add_child(world)
-	world.load_now(Vector3(0, 0, -12))
-	# The last places in the row by the house, nose to the house. free_spots in corrections.json keeps them empty.
-	for p: Array in [["lada", -18.49, 18.62], ["fusion", -21.08, 18.07], ["creta", -23.67, 17.51]]:
-		var c := Car.make(p[0])
-		c.position = at(p[1], p[2], 0.5)
-		c.rotation.y = 0.211
+	var start: Dictionary = World.spec["walker"]
+	world.load_now(Vector3(start["at"][0], 0, -start["at"][1]))
+	# free_spots in the corrections of the city keep these places empty.
+	for p: Dictionary in World.spec["cars"]:
+		var c := Car.make(p["kind"], p.get("paint", ""))
+		c.position = at(p["at"][0], p["at"][1], 0.5)
+		c.rotation.y = p["turn"]
 		add_child(c)
 		cars.append(c)
 	car = cars[0]
 	walker = Walker.new()
-	walker.position = at(-16.0, 16.5, 0.5)     # by the car, looking at it
-	walker.rotation.y = 0.87
+	walker.position = at(start["at"][0], start["at"][1], 0.5)
+	walker.rotation.y = start["turn"]
 	add_child(walker)
 	cam.fov = 68.0
 	cam.near = 0.08

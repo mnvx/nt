@@ -56,6 +56,7 @@ const STEER_IN := 1.7            # rad/s, how fast the wheels turn
 const STEER_BACK := 3.0          # rad/s, how fast they return
 
 var kind := "lada"               # set it before the car gets into the tree
+var paint := ""
 var spec: Dictionary
 var driven := false:
 	set(on):
@@ -71,9 +72,11 @@ var _still := 0.0                # s, how long the empty car stands
 var _tail_glass: StandardMaterial3D
 var _lamp_glass: StandardMaterial3D
 
-static func make(kind_: String) -> Car:
+## `paint_`: a color like "#123a7c", or nothing for the usual one of this kind.
+static func make(kind_: String, paint_ := "") -> Car:
 	var c := Car.new()
 	c.kind = kind_
+	c.paint = paint_
 	return c
 
 func _ready() -> void:
@@ -121,7 +124,7 @@ func _materials() -> Dictionary:
 		m.vertex_color_use_as_albedo = k in ["matte", "shiny"]
 		m.roughness = 0.75
 		out[k] = m
-	out["paint"].albedo_color = spec.paint
+	out["paint"].albedo_color = Color(paint) if paint != "" else spec.paint
 	out["paint"].metallic = 0.35
 	out["paint"].roughness = 0.35
 	out["paint"].clearcoat_enabled = true

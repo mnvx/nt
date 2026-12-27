@@ -1,9 +1,9 @@
-"""Downloads the open data for the whole map into data/cache. A file that exists is not requested again."""
+"""Downloads the open data for the map of a city into data/cache/<city>. A file that exists is not requested again. Usage: fetch.py [--city name]"""
 import json, math, os, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-C = ROOT + '/data/cache'; H = {'User-Agent': 'nt-citygen/1.0'}
-LAT, LON, R = 55.8598845, 37.4095236, 5300
+from city import CACHE as C, LAT, LON, SPEC
+os.makedirs(C, exist_ok=True); H = {'User-Agent': 'nt-citygen/1.0'}
+R = SPEC['radius'] + 300
 KX, KY = 111320 * math.cos(math.radians(LAT)), 111132
 def get(url, data=None, wait=170):
     for k in range(3):

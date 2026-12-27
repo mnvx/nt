@@ -1,8 +1,8 @@
-"""Prototype of the city generator for the whole map: open data and corrections -> game/data/tiles.
+"""Prototype of the city generator for the whole map: open data and corrections -> game/data/<city>.
 
 Run proto/fetch.py first. The Go tool `citygen` may replace both later.
-World axes in the output: X east, Y up, Z south, meters from the center of house 33 k1.
-Usage: world.py [--only ix,iy;ix,iy] [--radius m]
+World axes in the output: X east, Y up, Z south, meters from the center of the city in game/cities/<city>.json.
+Usage: world.py [--city name] [--only ix,iy;ix,iy] [--radius m]
 """
 import heapq, json, math, os, random, shutil, struct, sys, time, zlib
 from multiprocessing import get_context
@@ -14,21 +14,18 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
+from city import CACHE as C, DATA, FIX as fix, LAT as LAT0, LON as LON0, SPEC, arg
 
 T0 = time.time()
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-C, OUT = ROOT + '/data/cache', ROOT + '/game/data/tiles'
-arg = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-RADIUS = float(arg('--radius', 5000))
-LAT0, LON0 = 55.8598845, 37.4095236
+OUT = DATA + '/tiles'
+RADIUS = float(arg('--radius', SPEC['radius']))
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 111132
 CELL, TILE, HALF, CURB = 4, 200, 5200, 0.15
 SUB = TILE * 2                                    # raster cells of 0.5 m per tile
 say = lambda *a: print('%5.1f s' % (time.time() - T0), *a, flush=True)
-fix = json.load(open(ROOT + '/data/corrections.json'))
 loc = lambda q: ((q['lon'] - LON0) * KX, (q['lat'] - LAT0) * KY)
 load = lambda k: json.load(open(f'{C}/osm5_{k}.json'))['elements']
-S = fix['px_to_m']
+S = fix.get('px_to_m')                             # the scale of a picture where the author marked places
 px = lambda q: (S['x0'] + q[0] * S['scale'], S['y0'] - q[1] * S['scale'])
 
 def polys(g):
@@ -370,18 +367,18 @@ for w in cars:
                 if w['bridge']: lift_ = np.interp([l.project(a), l.project(b)], w['s'], w['y'])
                 dashes[tid(a.x, a.y)].append((a.x, a.y, b.x, b.y, lift_, w['bridge']))
 wtree = STRtree([w['l'] for w in W]); ptree = STRtree(parks); woodt = STRtree(wood); watert = STRtree(water); playt = STRtree(play); pitcht = STRtree(pitch); streamt = STRtree(streams); bart = STRtree([b[1] for b in barrier]); railt = STRtree(rails)
-own = [Polygon([px(q) for q in p['polygon_px']]).buffer(0.8).buffer(-0.8) for p in fix['parking']]
+own = [Polygon([px(q) for q in p['polygon_px']]).buffer(0.8).buffer(-0.8) for p in fix.get('parking', [])]
 ways_by_id = {w['id']: w for w in W}
 def own_parking():
     ex = []
-    for p, g in zip(fix['parking'], own):
+    for p, g in zip(fix.get('parking', []), own):
         ex.append(g)
         if 'to_way' in p:
             l = ways_by_id[p['to_way']]['l']; near = [l.interpolate(l.project(Point(c))) for c in g.exterior.coords]
             ex.append(unary_union([g, LineString(near)]).convex_hull if p['id'] != 'layby_street' else Polygon([px(q) for q in p['polygon_px']] + [(q.x, q.y) for q in near[::-1]]).buffer(0))
     return ex
 OWN = own_parking()
-mid = LineString([px(q) for q in ((150, 725), (330, 728), (520, 690), (650, 620), (760, 520))]).buffer(2.7)
+mid = unary_union([LineString([px(q) for q in l]).buffer(2.7) for l in fix.get('lanes_px', [])])      # lanes between parked cars
 
 # --- One tile ---------------------------------------------------------------
 R256 = lambda a: np.round(np.asarray(a, np.float64) * 256) / 256
@@ -430,7 +427,7 @@ class Pack:
         body = struct.pack('<I', len(j)) + j + b''.join(s.parts); open(path, 'wb').write(struct.pack('<I', len(body)) + zlib.compress(body, 6))
 
 def custom_house(b, ox, oy, by):
-    """A house described in corrections.json: every part has its height, color and walls."""
+    """A house described in the corrections: every part has its height, color and walls."""
     s = fix['houses'][str(b['id'])]; c = b['corners']; out = []; vol = []; pt = lambda k: [round(c[k][0] - ox, 2), round(c[k][1] - oy, 2)]
     for p in s['parts']:
         k = p['corners']; given = {(w[0], w[1]): w[2] for w in p['walls']}; skip = set(); walls_ = []
@@ -457,7 +454,7 @@ def custom_house(b, ox, oy, by):
 
 LOOKS = {'p43': (1.1, 2.8, (150, 190, 168)), 'kope': (1.1, 2.8, (168, 172, 162)), 'green': (4.0, 2.95, (196, 206, 190)), 'brick': (0, 3.3, (74, 42, 36)), 'shop': (1.5, 5.1, (184, 189, 194))}     # ground floor, level, color from afar
 def look_house(b, p, s):
-    """A house made by a photo. Bays come from corrections.json, or from the length and the direction of a wall."""
+    """A house made by a photo. Bays come from the corrections, or from the length and the direction of a wall."""
     c = b['corners'] or list(p.exterior.coords)[:-1]; n = len(c); look = s['look']; at_ = {}
     if Polygon(c).exterior.is_ccw: ring = list(range(n))
     else: ring = list(range(n))[::-1]
@@ -700,7 +697,7 @@ def make_tile(key, snap=False):
         ci, cj = int(x // 8), int(y // 8)
         if any(math.dist(q, (x, y)) < gap for i in range(-1, 2) for j in range(-1, 2) for q in gr.get((ci+i, cj+j), [])): return
         gr.setdefault((ci, cj), []).append((x, y)); tr.append((x, y))
-    for row in fix['tree_rows_px']:
+    for row in fix.get('tree_rows_px', []):
         l = LineString([px(q) for q in row]); d = 0
         while d < l.length:
             q = l.interpolate(d); d += 4.6; x, y = q.x + rnd.uniform(-.7, .7), q.y + rnd.uniform(-.7, .7)
@@ -811,5 +808,5 @@ if __name__ == '__main__':
             for a, d in zip(c, c[1:]): quad((d[0], y0, -d[1]), (a[0], y0, -a[1]), (a[0], y1, -a[1]), (d[0], y1, -d[1]), (*col, 128))
             for s in shapely.constrained_delaunay_triangles(q).geoms: s = list(orient(s, 1.0).exterior.coords)[:3]; fv.extend([(p[0], y1, -p[1]) for p in (s[0], s[2], s[1])]); fc.extend([(46, 46, 48, 255)] * 3)
         pk = Pack(); pk.add('v', fv, '<f4'); pk.add('c', fc, 'u1'); pk.save(OUT + '/horizon.far', {})
-        json.dump({'tile': TILE, 'curb': CURB, 'radius': RADIUS, 'tiles': [[i, j] for i, j in keys]}, open(ROOT + '/game/data/world.json', 'w'))
+        json.dump({'tile': TILE, 'curb': CURB, 'radius': RADIUS, 'tiles': [[i, j] for i, j in keys]}, open(DATA + '/world.json', 'w'))
     say('done:', len(keys), 'tiles,', bad, 'failed; buildings, trees, cars:', tot.tolist(), 'size %.0f MB' % (sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) / 1e6))

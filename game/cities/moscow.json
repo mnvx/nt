@@ -1,0 +1,14 @@
+{
+	"_comment": "The origin of the map is the center of the house Vilisa Latsisa 33 k1. Places are [east, north] in meters from it, angles are in radians: 0 looks south, counter-clockwise.",
+	"name": "Москва, Вилиса Лациса",
+	"lat": 55.8598845,
+	"lon": 37.4095236,
+	"radius": 5000,
+	"cars": [
+		{"kind": "lada", "at": [-18.49, 18.62], "turn": 0.211},
+		{"kind": "fusion", "at": [-21.08, 18.07], "turn": 0.211},
+		{"kind": "creta", "at": [-23.67, 17.51], "turn": 0.211}
+	],
+	"walker": {"at": [-16.0, 16.5], "turn": 0.87},
+	"street": {"at": [-114.5, -58.5], "to": [3.5, 75.1]}
+}

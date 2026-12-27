@@ -17,7 +17,7 @@
 /data/models/
 
 # Собранная карта: proto/world.py
-/game/data/tiles/
+/game/data/*/tiles/
 
 # Движок: в репозитории только .gdignore
 /engine/*

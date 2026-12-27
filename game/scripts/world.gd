@@ -11,6 +11,9 @@ const BUDGET_US := 2500         # main thread time per frame for adding things
 
 static var tiles := {}          # Vector2i -> Tile in the scene
 
+static var city := "moscow"     # game/cities/<name>.json and game/data/<name>
+static var spec := {}           # what is in the first of them
+
 var radius := 5000.0
 var known := {}
 var mats := {}
@@ -24,6 +27,19 @@ var _far_mat: Material
 var _horizon_mat: ShaderMaterial
 var _focus := Vector3.INF
 var _want_far: Array[Vector2i] = []
+
+## Chooses the city: --city=<name> after "--" in the command line.
+static func choose_city() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--city="):
+			city = a.substr(7)
+	if not FileAccess.file_exists("res://cities/%s.json" % city):
+		push_error("No such city: " + city)
+		city = "moscow"
+	spec = JSON.parse_string(FileAccess.get_file_as_string("res://cities/%s.json" % city))
+
+static func path(file: String) -> String:
+	return "res://data/%s/%s" % [city, file]
 
 static func key_of(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x / Tile.SIZE), floori(-p.z / Tile.SIZE))
@@ -41,7 +57,7 @@ static func _distance(k: Vector2i, p: Vector3) -> float:
 func setup(materials: Dictionary, things: Dictionary) -> void:
 	mats = materials
 	shared = things
-	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/world.json"))
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path("world.json")))
 	radius = d["radius"]
 	for k: Array in d["tiles"]:
 		known[Vector2i(int(k[0]), int(k[1]))] = true
@@ -166,7 +182,7 @@ func _put_far(k: Vector2i, out: Array) -> void:
 	_far[k] = mi
 
 func _far_mesh(name: String) -> ArrayMesh:
-	var f := Tile.open("res://data/tiles/%s.far" % name)
+	var f := Tile.open(path("tiles/%s.far" % name))
 	var mesh := ArrayMesh.new()
 	if f.is_empty():
 		return mesh

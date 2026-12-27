@@ -11,7 +11,7 @@ make install   # один раз: скачает Godot и соберёт кар�
 make start
 ```
 
-Нужен Python 3.10 или новее. После правок в `data/corrections.json` пересобери карту: `make map`.
+Нужен Python 3.10 или новее. После правок в `data/corrections/moscow.json` пересобери карту: `make map`.
 
 ## Клавиши
 
@@ -32,7 +32,8 @@ make start
 
 - `game/`: игра
 - `proto/`: сборка карты, моделей машин и картинок
-- `data/corrections.json`: ручные правки карты и домов
+- `game/cities/`: города: центр карты, место старта, машины
+- `data/corrections/`: ручные правки карты и домов каждого города
 - `docs/frozen_spec.md`: спецификация
 
 Авторы моделей, текстур и данных: [game/CREDITS.md](game/CREDITS.md).
