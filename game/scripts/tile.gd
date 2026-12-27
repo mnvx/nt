@@ -615,16 +615,35 @@ func _decks() -> void:
 			var rail := Vector3.UP * 0.85
 			b.quad("ground_ballast" if d.has("rail") else "ground_street", a, c, g, h)
 			b.quad("plinth", a + down, h + down, g + down, c + down)
-			for w: Array in [[c, g], [h, a]] if not d.has("bare") else []:
+			for w: Array in [[c, g], [h, a]] if not d.has("bare") and not d.has("walls") else []:
 				b.quad("plinth", w[0] + down, w[1] + down, w[1] + rail, w[0] + rail)
 				b.quad("panel", w[1] - Vector3.UP * 0.05, w[0] - Vector3.UP * 0.05, w[0] + rail, w[1] + rail)
 				faces.append_array([w[0] + down, w[1] + down, w[1] + rail, w[0] + down, w[1] + rail, w[0] + rail])
 			faces.append_array([a, g, c, a, h, g])
-			if i % 2 == 1:
+			if i % 2 == 1 and not d.has("piers"):
 				var mid := (a + c) / 2
 				var ground := base_y(clampf(mid.x, 0, SIZE), clampf(SIZE + mid.z, 0, SIZE))
 				if mid.y - ground > 3.5:
 					b.box("plinth", Vector3(mid.x, (mid.y + ground) / 2 - 0.9, mid.z), Vector3(1.1, mid.y - ground, 1.1))
+		for line: Array in d.get("walls", []):
+			# On the right of the traffic when the line goes with it. Open where another road joins.
+			for i in line.size() - 1:
+				var e := Vector3(line[i][0], line[i][1], line[i][2])
+				var f := Vector3(line[i + 1][0], line[i + 1][1], line[i + 1][2])
+				var down := Vector3.DOWN * 0.9
+				var rail := Vector3.UP * 0.85
+				b.quad("plinth", e + down, f + down, f + rail, e + rail)
+				b.quad("panel", f - Vector3.UP * 0.05, e - Vector3.UP * 0.05, e + rail, f + rail)
+				faces.append_array([e + down, f + down, f + rail, e + down, f + rail, e + rail])
+		for t: Array in d.get("patch", []):          # asphalt between bridges that split
+			var k := Vector3(t[0][0], t[0][1], t[0][2])
+			var m := Vector3(t[1][0], t[1][1], t[1][2])
+			var n := Vector3(t[2][0], t[2][1], t[2][2])
+			b.quad("ground_street", k, m, n, n)
+			b.quad("plinth", k + Vector3.DOWN * 0.9, n + Vector3.DOWN * 0.9, m + Vector3.DOWN * 0.9, m + Vector3.DOWN * 0.9)
+			faces.append_array([k, n, m])
+		for q: Array in d.get("piers", []):
+			b.box("plinth", Vector3(q[0], (q[1] + q[3]) / 2 - 0.9, q[2]), Vector3(1.1, q[1] - q[3], 1.1))
 	_mesh(b.build(_mats))
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
