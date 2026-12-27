@@ -28,6 +28,7 @@ var look_idle := 9.0
 var show_help := true
 var sound: Node                    # the sounds of the car, also only in a real game
 var music: Node                    # only in a real game, not in tests
+var navigator: Node                # the map in the corner and on the full screen
 var _watch := 0.0               # s, until the next look for staircases near the player
 var frame_times := PackedFloat32Array()
 var stats := ""
@@ -640,6 +641,8 @@ func _ready() -> void:
 	set_time(2)
 	set_quality(2)
 	get_window().size_changed.connect(_fit_picture)
+	if not shot:
+		add_navigator()
 	if shot:
 		hud.visible = false
 		add_child(load("res://scripts/selftest.gd").new())
@@ -650,6 +653,10 @@ func _ready() -> void:
 		add_child(music)
 		add_sound()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func add_navigator() -> void:
+	navigator = load("res://scripts/navigator.gd").new()
+	add_child(navigator)
 
 func add_sound() -> void:
 	sound = load("res://scripts/car_sound.gd").new()
@@ -677,6 +684,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_M: if music: music.toggle()
 			KEY_H: show_help = not show_help
 			KEY_E: use()
+			KEY_N: if navigator: navigator.open()
 
 ## Nobody leaves the map and nobody drives into a tile that is not ready yet.
 func _physics_process(delta: float) -> void:
@@ -855,5 +863,5 @@ func _measure(delta: float) -> void:
 	if in_car:
 		text += "\n%d км/ч" % roundi(absf(car.speed) * 3.6)
 	if show_help:
-		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nG — сигнал, C — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nM — выключить или включить музыку\nH — спрятать подсказки, Esc дважды — выход"
+		text += "\n\nWASD — идти или ехать, мышь или стрелки — смотреть\nE — сесть в машину или выйти, открыть дверь подъезда\nShift — бежать, пробел — прыжок или ручник\nG — сигнал, C — камера, L — фары, R — поставить машину на колёса\nT — время суток, 1 2 3 — качество\nN — карта города: клик переносит туда\nM — выключить или включить музыку\nH — спрятать подсказки, Esc дважды — выход"
 	hud.text = text

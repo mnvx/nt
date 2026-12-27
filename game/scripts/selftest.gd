@@ -122,6 +122,10 @@ func _ready() -> void:
 		await _drive(yard)
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("--map"):
+		await _map(yard, out)
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--look"):
 		await _look(yard, out, only)
 		get_tree().quit()
@@ -948,3 +952,99 @@ func _park(yard: Yard) -> void:
 	await _wait(3.0)
 	_key(KEY_W, false)
 	print("park: walker stops %.2f m from the middle of the car, car moved %.3f m" % [absf((yard.walker.global_position - car.global_position).dot(car.global_basis.x)), p.distance_to(car.global_position)])
+
+## The navigator: pictures of both maps, and jumps to random places by car and on foot. --seed=N gives other places, --jumps=N how many.
+func _map(yard: Yard, out: String) -> void:
+	var count := 40
+	yard.rng.seed = 1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):
+			yard.rng.seed = int(a.substr(7))
+		if a.begins_with("--jumps="):
+			count = int(a.substr(8))
+	yard.add_navigator()
+	var nav := yard.navigator
+	var seen := DisplayServer.get_name() != "headless"
+	await _wait(1.0)
+	yard.walker.global_position = yard.car.global_position + yard.car.global_basis.x * 1.4 + Vector3.UP * 0.4
+	yard.toggle_car()
+	await _wait(1.0)
+	var save := func(name_: String) -> void:
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [out, name_])
+		print("saved ", name_)
+	if seen and not OS.get_cmdline_user_args().has("--only=m_big"):
+		for i in 60:
+			yard.update_camera(0.05)
+		await save.call("m_small")
+	# The key opens the map and stops the game, the same key closes it.
+	var before: Vector3 = yard.car.global_position
+	_key(KEY_N, true)
+	_key(KEY_N, false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("key N: open ", nav.is_open, ", paused ", get_tree().paused)
+	var t := Time.get_ticks_msec()
+	while nav._group >= 0:
+		await get_tree().process_frame
+	print("whole map: %d of %d tiles in %.1f s" % [nav._tiles.size(), yard.world.known.size(), (Time.get_ticks_msec() - t) / 1000.0])
+	if seen:
+		await save.call("m_big")
+		nav.zoom(100.0, nav.big.size / 2)
+		await save.call("m_whole")
+	_key(KEY_N, true)
+	_key(KEY_N, false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("key N again: open ", nav.is_open, ", paused ", get_tree().paused, ", the car moved %.2f m" % before.distance_to(yard.car.global_position))
+	var bad := 0
+	var slowest := 0
+	for i in count:
+		if i == count / 2:
+			yard.toggle_car()
+			print("on foot: ", not yard.in_car)
+		var to := Vector2.from_angle(yard.rng.randf() * TAU) * sqrt(yard.rng.randf()) * yard.world.radius
+		if i % 3 == 0:                 # every third one goes to a bridge
+			for n in 400:
+				var s: Array = nav._shape(yard.world.known.keys()[yard.rng.randi() % yard.world.known.size()])
+				var k: int = s[1].find(nav.DECK)
+				if k >= 0:
+					to = (s[2][k * 3] + s[2][k * 3 + 1] + s[2][k * 3 + 2]) / 3.0
+					break
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--to="):
+				to = Vector2(float(a.substr(5).get_slice(",", 0)), -float(a.get_slice(",", 1)))
+		nav.open()
+		await get_tree().process_frame
+		# A real click with the mouse.
+		nav.center = to
+		nav._dirty()
+		t = Time.get_ticks_msec()
+		for on: bool in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_LEFT
+			e.pressed = on
+			e.position = nav.big.size / 2
+			get_viewport().push_input(e)
+		if not nav.moving:
+			print("BAD the click did nothing")
+			bad += 1
+		while nav.moving:
+			await get_tree().process_frame
+		slowest = maxi(slowest, Time.get_ticks_msec() - t)
+		var body: Node3D = yard.car if yard.in_car else yard.walker
+		var from := body.global_position
+		var off := Vector2(from.x, from.z).distance_to(to)
+		_key(KEY_SPACE, yard.in_car)       # or the car rolls down the slope
+		await _wait(1.5)
+		_key(KEY_SPACE, false)
+		var p := body.global_position
+		var wrong: bool = nav.is_open or get_tree().paused or p.distance_to(from) > 1.0 or yard.in_car and yard.car.global_basis.y.y < 0.9 or not yard.in_car and not yard.walker.is_on_floor()
+		bad += int(wrong)
+		print("%s %s (%d,%d): %s, %.0f m away, then moved %.2f m, up %.2f, %.1f m over the ground" % ["BAD" if wrong else "ok ", "car " if yard.in_car else "walk", to.x, -to.y, ["land", "wood", "water", "rail", "road", "house", "bridge", "outside"][nav.what(to)], off, p.distance_to(from), body.global_basis.y.y, p.y - World.ground_y(p.x, p.z)])
+		if seen and i % 5 == 0:
+			for k in 60:
+				yard.update_camera(0.05)
+			await save.call("m_jump%d" % i)
+	print("jumps: %d, bad: %d, the longest %d ms" % [count, bad, slowest])

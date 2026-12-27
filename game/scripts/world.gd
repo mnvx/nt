@@ -183,20 +183,25 @@ func _put_far(k: Vector2i, out: Array) -> void:
 	add_child(mi)
 	_far[k] = mi
 
-func _far_mesh(name: String) -> ArrayMesh:
+## The corners of the triangles and their colors, 4 bytes for each corner. Empty if there is no such tile.
+static func far_arrays(name: String) -> Array:
 	var f := Tile.open(path("tiles/%s.far" % name))
-	var mesh := ArrayMesh.new()
 	if f.is_empty():
-		return mesh
+		return []
 	var a: Dictionary = f[0]["arrays"]
 	var raw: PackedByteArray = f[1]
 	var cut := func(n: String) -> PackedByteArray: return raw.slice(f[2] + int(a[n][0]), f[2] + int(a[n][0]) + int(a[n][1]))
+	return [cut.call("v").to_vector3_array(), cut.call("c")]
+
+func _far_mesh(name: String) -> ArrayMesh:
+	var f := far_arrays(name)
+	var mesh := ArrayMesh.new()
+	if f.is_empty() or f[0].is_empty():
+		return mesh
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = cut.call("v").to_vector3_array()
-	arr[Mesh.ARRAY_CUSTOM0] = cut.call("c")
-	if arr[Mesh.ARRAY_VERTEX].is_empty():
-		return mesh
+	arr[Mesh.ARRAY_VERTEX] = f[0]
+	arr[Mesh.ARRAY_CUSTOM0] = f[1]
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	mesh.surface_set_material(0, _far_mat)
 	return mesh
