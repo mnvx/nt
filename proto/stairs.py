@@ -102,8 +102,8 @@ edge = np.minimum(np.minimum(xx - .16, .84 - xx), np.minimum(yy - .1, .9 - yy)) 
 text = ((yy * 14 % 1) < .3) & (np.abs(xx - .5) < .27) & (noise(C, 30, 1) > .35); put(15, np.where(text[..., None], (120, 118, 116), (206, 202, 188)) * (.88 + .12 * noise(C, 5))[..., None], paper * .92)      # what is left of an advertisement
 sheet.save(OUT + 'stair_marks.png')
 
-# --- stair_words.png: what people write in the entrances of a small town, 4 x 8 cells of 512 x 256. The last row is soot from lighters. ---
-rng = np.random.default_rng(52); CW, CH = 512, 256; words = Image.new('RGBA', (CW * 4, CH * 8), (60, 55, 60, 0))
+# --- stair_words.png: what people write in the entrances of a small town, 4 x 9 cells of 512 x 256. After the words a row of soot from lighters and a row of small scratched letters. ---
+rng = np.random.default_rng(52); CW, CH = 512, 256; words = Image.new('RGBA', (CW * 4, CH * 9), (60, 55, 60, 0))
 G.update({'Г': [[(0, 1), (0, 0), (.85, 0)]], 'З': [[(.1, .12), (.5, 0), (.85, .22), (.45, .47), (.9, .75), (.5, 1), (.05, .87)]], 'Х': [[(0, 0), (.9, 1)], [(.9, 0), (0, 1)]], 'Ш': [[(0, 0), (0, 1), (1, 1), (1, 0)], [(.5, 0), (.5, 1)]],
           'Ю': [[(0, 0), (0, 1)], [(0, .5), (.35, .5)], [(.65, 0), (.38, .3), (.38, .7), (.65, 1), (.95, .7), (.95, .3), (.65, 0)]], 'Ь': [[(.1, 0), (.1, 1), (.65, 1), (.85, .77), (.65, .52), (.1, .52)]], 'Ч': [[(0, 0), (.05, .5), (.8, .5)], [(.85, 0), (.85, 1)]],
           'Ё': [[(.9, 0), (0, 0), (0, 1), (.9, 1)], [(0, .5), (.7, .5)], [(.25, -.2), (.27, -.17)], [(.65, -.2), (.67, -.17)]], 'Щ': [[(0, 0), (0, 1), (.9, 1), (.9, 0)], [(.45, 0), (.45, 1)], [(.9, 1), (1.05, 1.2)]], 'Ф': [[(.5, -.1), (.5, 1.1)], [(.5, .15), (.1, .3), (.1, .6), (.5, .75), (.9, .6), (.9, .3), (.5, .15)]],
@@ -139,4 +139,7 @@ for k in range(28, 32):                        # a flame held to the whitewash: 
             x, y, r_ = rng.uniform(120, CW - 120), rng.uniform(90, CH - 90), rng.uniform(26, 58) * (1.3 if k == 28 else .9); t = rng.uniform(0, 3); u, v = (wx - x) * np.cos(t) + (wy - y) * np.sin(t), (wy - y) * np.cos(t) - (wx - x) * np.sin(t); q = np.hypot(u / r_, v / r_ / rng.uniform(.6, .95))
             a = np.maximum(a, np.clip(1.25 - q, 0, 1) ** 1.2 + .4 * np.clip(1.9 - q, 0, 1) ** 2 * .6)
     a = np.clip(a * (.6 + .6 * soft(k, 9)), 0, 1); core = np.clip(a * 1.3 - .3, 0, 1)[..., None]; cell(k, np.array([46, 34, 24]) * (1 - core) + np.array([12, 11, 11]) * core, a * .93 * edge_)
+for k, text in enumerate(['КЛД', 'ИГД', 'СШД', 'КЛД'], 32):      # scratched with a key: pale plaster, a dark edge under every line
+    im = write(text, 7, 5); line = np.asarray(im.resize((CW, CH), Image.LANCZOS)) / 255; line = line * np.clip(soft(k, 30, 2) * 2 + .25, 0, 1); shade = np.clip(np.roll(line, (3, 2), (0, 1)) - line, 0, 1)
+    cell(k, np.where((line > shade)[..., None], (216, 211, 198), (40, 38, 38)), np.maximum(line, shade * .7) * edge_)
 words.save(OUT + 'stair_words.png')

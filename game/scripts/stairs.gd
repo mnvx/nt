@@ -792,9 +792,9 @@ func _ground_floor(o: float, m: float, s: float, _b_top: Callable) -> void:
 func _mark(cell: int, o: Vector3, u: Vector3, n: Vector3, w: float, h: float, mirrored := false, strength := 1.0, turned := false) -> void:
 	_stick("marks", Rect2(cell % 4 / 4.0 + 0.002, cell / 4 / 4.0 + 0.002, 0.246, 0.246), cell % 4, o, u, Vector3.UP, n, w, h, mirrored, strength, turned)
 
-## The same for tex/stair_words.png: 4 x 8 pictures, twice as wide as high.
+## The same for tex/stair_words.png: 4 x 9 pictures, twice as wide as high.
 func _word(cell: int, o: Vector3, u: Vector3, up: Vector3, n: Vector3, w: float, strength: float) -> void:
-	_stick("words", Rect2(cell % 4 / 4.0 + 0.001, cell / 4 / 8.0 + 0.001, 0.248, 0.123), 4 + cell % 5, o, u, up, n, w, w / 2, false, strength, false)
+	_stick("words", Rect2(cell % 4 / 4.0 + 0.001, cell / 4 / 9.0 + 0.001, 0.248, 0.109), 4 + cell % 5, o, u, up, n, w, w / 2, false, strength, false)
 
 func _stick(mat: String, part: Rect2, layer: int, o: Vector3, u: Vector3, high: Vector3, n: Vector3, w: float, h: float, mirrored: bool, strength: float, turned: bool) -> void:
 	var a := o + n * (0.004 + 0.0004 * layer)
@@ -879,6 +879,10 @@ func _marks_mesh(i: int) -> ArrayMesh:
 				var w := minf(r.randf_range(0.35, 1.0), length)
 				var lo := base + 0.45 + steep
 				_word(r.randi() % WORDS, o + slope * r.randf_range(0.0, length - w) + Vector3.UP * r.randf_range(lo, maxf(lo, 2.05 - w / 2)), slope, Vector3.UP, n, w, r.randf_range(0.8, 1.0))
+			# Small letters scratched with a key, at the height of a hand.
+			if r.randf() < 0.15:
+				var w := r.randf_range(0.12, 0.22)
+				_word(SCRATCHED + r.randi() % 4, o + slope * r.randf_range(0.0, length - w) + Vector3.UP * r.randf_range(1.05 + steep, 1.45), slope, Vector3.UP, n, w, 1.0)
 		elif length > 0.8 and r.randf() < (0.2 if i < 4 else 0.12):
 			var w := r.randf_range(0.5, 0.8)
 			place.call(8 + r.randi() % 5, w, w, 1.0 + steep, 2.0, r.randf_range(0.5, 0.9))
@@ -905,6 +909,7 @@ func _marks_mesh(i: int) -> ArrayMesh:
 	return _done()
 
 const WORDS := 28                      # pictures with words, soot is after them
+const SCRATCHED := 32
 
 ## Traces of lighters on the ceilings, and cans with cigarette ends.
 func _dirt(i: int, xl: float, xr: float, up: float, m: float, r: RandomNumberGenerator) -> void:
