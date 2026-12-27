@@ -20,7 +20,21 @@ void fragment() {
 	vec3 n = normalize(cross(dFdy(wp), dFdx(wp)));
 	n *= sign(dot(n, CAMERA_POSITION_WORLD - wp));
 	vec3 col = pow(paint.rgb, vec3(2.2));
-	if (paint.a < 0.6 && abs(n.y) < 0.4) {
+	ROUGHNESS = 0.95;
+	SPECULAR = 0.2;
+	if (paint.a < 0.35 && abs(n.y) < 0.4) {
+		// Towers of glass: thin lines between the floors, the sky in the rest.
+		vec2 uv = vec2(dot(wp.xz, normalize(vec2(n.z, -n.x))) / 4.5, wp.y / 3.8);
+		vec2 w = fwidth(uv);
+		float fade = 1.0 - smoothstep(0.35, 0.9, max(w.x, w.y));
+		float line = mix(0.12, smoothstep(0.42 - w.y, 0.42 + w.y, abs(fract(uv.y) - 0.5)), fade);
+		float lit = step(0.74, rand(vec3(floor(uv), floor(n.x * 3.0))));
+		col = mix(col, col * 0.45 + 0.05, line);
+		METALLIC = 0.65 * (1.0 - line);
+		ROUGHNESS = 0.14;
+		SPECULAR = 0.5;
+		EMISSION = vec3(1.0, 0.8, 0.55) * (1.0 - line) * mix(0.17, lit * 0.65, fade) * windows * 0.45;
+	} else if (paint.a < 0.6 && abs(n.y) < 0.4) {
 		// Walls with windows: 3.2 m wide bays, 2.8 m high levels.
 		vec2 uv = vec2(dot(wp.xz, normalize(vec2(n.z, -n.x))) / 3.2, wp.y / 2.8);
 		vec2 w = fwidth(uv);
@@ -38,7 +52,5 @@ void fragment() {
 		col *= mix(0.65, 1.25, mix(0.5, r, 1.0 - smoothstep(150.0, 900.0, length(VERTEX))));
 	}
 	ALBEDO = col;
-	ROUGHNESS = 0.95;
-	SPECULAR = 0.2;
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 }

@@ -543,7 +543,7 @@ func _stops(b: MeshBuilder, body: StaticBody3D) -> void:
 			if d["bench"]:
 				_bench(b, body, p.call(ahead * -0.3, 0, -0.35), turn, 1.4)
 			continue
-		var town := World.city != "moscow"
+		var town := World.city == "chekhov"
 		var steel := "plain" if town else "metal"
 		var paint := Color(0.07, 0.17, 0.36) if town else Color(0.6, 0.62, 0.64)
 		for x: float in [-2.0, 2.0]:
@@ -553,7 +553,7 @@ func _stops(b: MeshBuilder, body: StaticBody3D) -> void:
 		b.box("frame", p.call(0, 2.5, 0.02), Vector3(4.3, 0.03, 1.65), Color(0.75, 0.75, 0.75), turn)
 		# The board with the name along the edge of the roof.
 		b.box("plain", p.call(0, 2.72, 0.93), Vector3(3.6, 0.34, 0.05), Color(0.02, 0.09, 0.33), turn)
-		_words(name_ if name_ != "" else "Остановка", p.call(0, 2.72, 0.962), turn, 3.3, 0.25, Color(0.95, 0.95, 0.95))
+		_words(name_ if name_ != "" else "Остановка" if World.style == "soviet" else "Bus stop", p.call(0, 2.72, 0.962), turn, 3.3, 0.25, Color(0.95, 0.95, 0.95))
 		var walls := [[Vector3(-2, 0, -0.68), Vector3(2, 0, -0.68)], [Vector3(-2, 0, 0.3), Vector3(-2, 0, -0.68)], [Vector3(2, 0, -0.68), Vector3(2, 0, 0.3)]]
 		for i in walls.size():
 			var e: Vector3 = o + turn * walls[i][0]
@@ -775,7 +775,7 @@ func _plants() -> void:
 	parts.append(body)
 	# Grass tufts, only on free ground and only close to the camera.
 	var cells := {}
-	for i in 26000:
+	for i in 26000 if World.style != "desert" else 1500:
 		var x := _rng.randf() * SIZE
 		var z := _rng.randf() * SIZE
 		if mask[mini(int(z * 2.0), 399) * 400 + mini(int(x * 2.0), 399)] != 0:

@@ -13,6 +13,7 @@ static var tiles := {}          # Vector2i -> Tile in the scene
 
 static var city := "moscow"     # game/cities/<name>.json and game/data/<name>
 static var spec := {}           # what is in the first of them
+static var style := "soviet"    # soviet, desert or world: what the houses, the ground and the trees look like
 
 var radius := 5000.0
 var known := {}
@@ -37,6 +38,7 @@ static func choose_city() -> void:
 		push_error("No such city: " + city)
 		city = "moscow"
 	spec = JSON.parse_string(FileAccess.get_file_as_string("res://cities/%s.json" % city))
+	style = spec.get("style", "soviet")
 
 static func path(file: String) -> String:
 	return "res://data/%s/%s" % [city, file]
@@ -206,6 +208,7 @@ func set_night(on: bool, windows: float) -> void:
 			l.visible = on
 	(_far_mat as ShaderMaterial).set_shader_parameter("windows", windows)
 	_horizon_mat.set_shader_parameter("windows", windows)
+	(mats["facade"] as ShaderMaterial).set_shader_parameter("windows", windows)
 
 func _exit_tree() -> void:
 	for j: Array in _jobs.values() + _far_jobs.values():

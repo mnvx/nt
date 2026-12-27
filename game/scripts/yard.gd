@@ -72,6 +72,10 @@ func _ground_materials() -> void:
 		"mud": ["grass_ground", 1.7, Color(0.095, 0.068, 0.043), 0.85, 1.0],
 		"rut": ["clean_asphalt", 1.1, Color(0.042, 0.03, 0.02), 0.9, 1.0],
 	}
+	if World.style == "desert":
+		looks["grass"] = ["grass_ground", 3.5, Color(0.42, 0.325, 0.21), 0.93, 1.0]
+		looks["dirt"] = ["grass_ground", 3.0, Color(0.36, 0.275, 0.175), 0.93, 1.0]
+		looks["foot"] = ["clean_asphalt", 2.0, Color(0.33, 0.29, 0.235), 0.85, 1.0]
 	for layer: String in looks:
 		var look: Array = looks[layer]
 		var m := ShaderMaterial.new()
@@ -84,7 +88,7 @@ func _ground_materials() -> void:
 		m.set_shader_parameter("tone_mix", look[3])
 		m.set_shader_parameter("bright", look[4])
 		m.set_shader_parameter("calm", 0.0 if layer in ["grass", "dirt", "mud", "ballast"] else 0.55)
-		m.set_shader_parameter("is_grass", 1.0 if layer == "grass" else 0.0)
+		m.set_shader_parameter("is_grass", (1.0 if World.style != "desert" else 0.35) if layer == "grass" else 0.0)
 		m.set_shader_parameter("wet", {"rut": 1.0, "mud": 0.35}.get(layer, 0.0))
 		m.set_shader_parameter("patched", 1.0 if layer in ["street", "yard"] else 0.0)
 		mats["ground_" + layer] = m
@@ -185,6 +189,8 @@ func _make_materials() -> void:
 	mats["sign_5"].emission_enabled = true          # the sign of the shop glows a little
 	mats["sign_5"].emission_texture = mats["sign_5"].albedo_texture
 	mats["sign_5"].emission_energy_multiplier = 0.35
+	if World.style != "soviet":
+		mats["stop"].albedo_texture = load("res://tex/stop_en.png")
 	mats["stop"].emission_enabled = true            # signs reflect the light at night
 	mats["stop"].emission_texture = mats["stop"].albedo_texture
 	mats["stop"].emission_energy_multiplier = 0.12
@@ -235,9 +241,11 @@ func _make_materials() -> void:
 	mats["clear"] = _mat(Color(0.75, 0.85, 0.85, 0.16), 0.04, 0.2)
 	mats["clear"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats["clear"].cull_mode = BaseMaterial3D.CULL_DISABLED
+	mats["facade"] = ShaderMaterial.new()
+	mats["facade"].shader = load("res://shaders/facade.gdshader")
 	mats["bark"] = _tex("bark_brown_02", Color(0.33, 0.29, 0.25), 1.0)
 	mats["bark"].albedo_color = Color(0.75, 0.75, 0.75)
-	for p: Array in [["leaves", "leaves", 0.05, Color(1, 1, 1)], ["blades", "grass", 0.05, Color(1, 1, 0.95)]]:
+	for p: Array in [["leaves", "leaves", 0.05, Color(1, 1, 1)], ["fronds", "palm", 0.09, Color(1, 1, 1)], ["blades", "grass", 0.05, Color(1, 1, 0.95)]]:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/leaves.gdshader")
 		m.set_shader_parameter("tex", load("res://tex/%s.png" % p[1]))
@@ -293,6 +301,51 @@ func _tree(height: float, far := false) -> ArrayMesh:
 	_card_surface(mesh, v, n, uv, col, idx, "leaves")
 	return mesh
 
+## A date palm: a trunk that leans a little and leaves that hang in arcs, every leaf is a chain of four quads.
+func _palm(height: float, far := false) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	var lean := Vector3(rng.randf_range(-0.05, 0.05), 0, rng.randf_range(-0.05, 0.05)) * height
+	var top := lean + Vector3.UP * height
+	var last := Vector3.DOWN * 0.3
+	for i in 4:
+		var p := Vector3.ZERO.lerp(top, (i + 1) / 4.0) - lean * sin(PI * (i + 1) / 4.0) * 0.3
+		b.tube("bark", last, p, 0.24 - i * 0.02, 0.22 - i * 0.02, 5 if far else 9)
+		last = p
+	if not far:
+		b.tube("bark", top - Vector3.UP * 0.7, top + Vector3.UP * 0.1, 0.2, 0.36, 9)
+	var mesh := b.build(mats)
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var col := PackedColorArray()
+	var idx := PackedInt32Array()
+	var count := 16 if far else 30
+	for i in count:
+		var f := float(i) / count
+		var ang := i * 2.4 + rng.randf_range(-0.2, 0.2)
+		var rise := lerpf(-0.35, 1.25, f)                  # the old leaves hang, the young ones stand
+		var out := Vector3(cos(ang), 0, sin(ang))
+		var side := Vector3.UP.cross(out)
+		var long := rng.randf_range(2.7, 3.4)
+		var p := top
+		var i0 := v.size()
+		var shade := lerpf(0.62, 1.1, f) * rng.randf_range(0.9, 1.1)
+		for k in 5:
+			var dir := out * cos(rise) + Vector3.UP * sin(rise)
+			var up := Vector3.UP * cos(rise) - out * sin(rise)
+			for s: float in [-1.0, 1.0]:
+				v.append(p + side * s * 0.62 - up * 0.12)
+				n.append((up + out * 0.3).normalized())
+				uv.append(Vector2(k / 4.0, 0.5 + s * 0.5))
+				col.append(Color(shade, shade, shade, k / 4.0))
+			p += dir * long / 4.0
+			rise -= rng.randf_range(0.28, 0.42)
+		for k in 4:
+			var q := i0 + k * 2
+			idx.append_array([q, q + 2, q + 1, q + 1, q + 2, q + 3])
+	_card_surface(mesh, v, n, uv, col, idx, "fronds")
+	return mesh
+
 func _card_surface(mesh: ArrayMesh, v: PackedVector3Array, n: PackedVector3Array, uv: PackedVector2Array, col: PackedColorArray, idx: PackedInt32Array, mat: String) -> void:
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -308,11 +361,12 @@ func _card_surface(mesh: ArrayMesh, v: PackedVector3Array, n: PackedVector3Array
 func _things() -> Dictionary:
 	var near := []
 	var far := []
-	for h: float in [10.0, 13.0, 8.0]:
+	var plant := _palm if World.style == "desert" else _tree
+	for h: float in [10.0, 13.0, 8.0] if World.style != "desert" else [7.0, 9.0, 5.5]:
 		var keep := rng.state
-		near.append(_tree(h))
+		near.append(plant.call(h))
 		rng.state = keep
-		far.append(_tree(h, true))
+		far.append(plant.call(h, true))
 	# Grass tufts near the places where the player walks.
 	var tuft := ArrayMesh.new()
 	var v := PackedVector3Array()
@@ -571,7 +625,7 @@ func _ready() -> void:
 	add_child(walker)
 	cam.fov = 68.0
 	cam.near = 0.08
-	cam.far = 1500.0
+	cam.far = 1500.0 if World.style == "soviet" else 4500.0     # towers are seen from far away
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(cam)
 	cam.make_current()

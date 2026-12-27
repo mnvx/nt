@@ -1,0 +1,53 @@
+{
+	"_comment": "Made by make city. style: soviet, desert or world. Places are [east, north] in meters from the center, angles are in radians: 0 looks south, counter-clockwise. Without cars, walker and street the next build of the map chooses them again.",
+	"name": "Dubai International Financial Centre, Trade Centre 1, Trade Centre, Dubai, Dubai Emirate, United Arab Emirates",
+	"lat": 25.212826,
+	"lon": 55.277635,
+	"radius": 5000,
+	"style": "desert",
+	"left": false,
+	"cars": [
+		{
+			"kind": "fusion",
+			"at": [
+				-26.18,
+				43.62
+			],
+			"turn": 2.6036
+		},
+		{
+			"kind": "creta",
+			"at": [
+				-29.77,
+				37.61
+			],
+			"turn": 2.6036
+		},
+		{
+			"kind": "lada",
+			"at": [
+				-33.35,
+				31.6
+			],
+			"turn": 2.6036
+		}
+	],
+	"walker": {
+		"at": [
+			-27.66,
+			36.94
+		],
+		"turn": 5.7452
+	},
+	"street": {
+		"at": [
+			-22.04,
+			52.8
+		],
+		"to": [
+			8.7,
+			104.32
+		]
+	},
+	"place": "Dubai, DIFC district"
+}

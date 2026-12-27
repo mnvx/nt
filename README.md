@@ -20,6 +20,15 @@ make install-chekhov
 make start-chekhov
 ```
 
+Любое другое место мира: придумай короткое имя латиницей и напиши, где это:
+
+```
+make city NAME=difc PLACE="Dubai, DIFC district"
+make start-difc
+```
+
+Команда найдёт место в OpenStreetMap, скачает данные, соберёт карту 10 на 10 км и поставит машины на тихой улице. Если нашлось не то место, дай координаты: `PLACE="25.2128,55.2776"`. Для очень плотного города, такого как Лондон, возьми карту поменьше: `KM=3`, это радиус в километрах. Вид домов и природы выбирается по стране, его можно поменять в `game/cities/difc.json`: `"style"` бывает `soviet`, `desert` и `world`, потом `make map-difc`.
+
 Нужны `make` и Python 3.10 или новее. На Windows: `winget install ezwinports.make Python.Python.3.13`, потом открой новый терминал. После правок в `data/corrections/moscow.json` пересобери карту: `make map`. Для Чехова: `chekhov.json` и `make map-chekhov`.
 
 ## Клавиши

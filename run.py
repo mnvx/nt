@@ -1,6 +1,6 @@
-"""Команды для make: python3 run.py start|install|map|bench [--city имя]. Сам выбирает, что нужно для Mac, Linux и Windows.
+"""Команды для make: python3 run.py start|install|map|bench [--city имя], python3 run.py city имя место. Сам выбирает, что нужно для Mac, Linux и Windows.
 Незнакомые аргументы передаёт игре."""
-import hashlib, os, platform, shutil, subprocess, sys, urllib.request, zipfile
+import hashlib, json, os, platform, re, shutil, subprocess, sys, urllib.request, zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WINDOWS, MAC = os.name == 'nt', sys.platform == 'darwin'
@@ -43,11 +43,14 @@ def engine():
         if not good: os.remove(part); stop('Архив Godot повреждён, попробуй ещё раз')
         os.replace(part, archive)
     say('Распаковываю Godot...')
+    new = os.path.join(ENGINE, 'unpack'); shutil.rmtree(new, ignore_errors=True); os.makedirs(new)      # на место встаёт только целиком
     if MAC:                                    # обычная распаковка теряет права и ссылки внутри .app
-        if subprocess.call(['ditto', '-xk', archive, ENGINE]): stop('Godot не распаковался')
+        if subprocess.call(['ditto', '-xk', archive, new]): stop('Godot не распаковался')
     else:
-        with zipfile.ZipFile(archive) as z: z.extractall(ENGINE)
-        os.chmod(GODOT, 0o755)
+        with zipfile.ZipFile(archive) as z: z.extractall(new)
+        os.chmod(os.path.join(new, *BINARY.split('/')), 0o755)
+    top = BINARY.split('/')[0]; shutil.rmtree(os.path.join(ENGINE, top), ignore_errors=True)
+    os.replace(os.path.join(new, top), os.path.join(ENGINE, top)); shutil.rmtree(new, ignore_errors=True)
 
 def build_map(city):
     """Ставит библиотеки в .venv, скачивает данные и собирает карту."""
@@ -61,6 +64,24 @@ def build_map(city):
     for text, script in (('Скачиваю данные карты...', 'fetch.py'), ('Собираю карту, несколько минут...', 'world.py')):
         say(text)
         if subprocess.call([PYTHON, '-W', 'ignore', os.path.join(ROOT, 'proto', script), '--city', city], env=env): stop('Не получилось: proto/' + script)
+
+def new_city(name, place, km):
+    """Любое место мира: находит его, скачивает данные и собирает карту. Прерванную работу продолжает."""
+    if not re.fullmatch(r'[a-z][a-z0-9_-]*', name): stop('Имя пиши маленькими латинскими буквами, например: make city NAME=difc PLACE="Dubai, DIFC district"')
+    file = os.path.join(GAME, 'cities', name + '.json')
+    if os.path.exists(file):
+        with open(file, encoding='utf-8') as f: old = json.load(f)
+        if place and old.get('place', place) != place: stop('Имя %s уже занято, это место: %s. Возьми другое имя' % (name, old['place']))
+        if os.path.exists(map_file(name)): say('Город уже готов. Запуск: make start' + suffix(name)); return
+        say('Продолжаю с того места, где остановились: ' + old['name'])
+    else:
+        if not place: stop('Напиши, какое место: make city NAME=%s PLACE="Dubai, DIFC district"' % name)
+        if not re.fullmatch(r'[1-5](\.\d+)?', km) or float(km) > 5: stop('KM: радиус карты в километрах, от 1 до 5')
+        say('Ищу место...')
+        if subprocess.call([sys.executable, os.path.join(ROOT, 'proto', 'newcity.py'), name, place, km], env=dict(os.environ, PYTHONUTF8='1')): stop('Карта не готова')
+    engine()
+    build_map(name)
+    say('Готово. Запуск: make start-' + name)
 
 def prepare():
     """Готовит текстуры в первый раз и после любых изменений в коде, моделях или картинках."""
@@ -87,6 +108,8 @@ def start(city, extra):
 def main():
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8'); sys.stderr.reconfigure(encoding='utf-8')
     args = sys.argv[1:]; command = args.pop(0) if args else ''; city = 'moscow'; extra = []
+    if command == 'city':                      # имя и место приходят из make через переменные, так в них можно любые знаки
+        new_city(args[0] if args else os.environ.get('NAME', ''), ' '.join(args[1:]) or os.environ.get('PLACE', ''), os.environ.get('KM') or '5'); return
     while args:
         a = args.pop(0)
         if a == '--city' and args: city = args.pop(0)

@@ -442,6 +442,9 @@ func _outline(d: Dictionary) -> void:
 	if d["style"] == "custom":
 		_custom(d)
 		return
+	if d["style"] == "tall":
+		_tall(d)
+		return
 	if d["style"] == "look":
 		_look(d)
 		return
@@ -479,6 +482,13 @@ func _outline(d: Dictionary) -> void:
 		_:
 			_h = 3.1
 			_wall = "brick" if style == "garage" else "panel_light"
+	if World.style != "soviet" and not d.has("pitch"):
+		# Plaster of light colors in hot places, plaster and brick in the others.
+		var walls: Array = [["white", Color.WHITE], ["beige", Color(1.1, 1.06, 1.0)], ["white", Color(0.92, 0.84, 0.7)], ["beige", Color.WHITE], ["white", Color(0.85, 0.78, 0.68)]] if World.style == "desert" else [["white", Color.WHITE], ["old_brick", Color.WHITE], ["beige", Color.WHITE], ["panel_light", Color.WHITE], ["white", Color(0.85, 0.8, 0.66)], ["old_brick", Color(0.8, 0.72, 0.68)]]
+		var look: Array = walls[int(d["id"]) / 3 % walls.size()]
+		if style != "garage":
+			_wall = look[0]
+			_paint = look[1]
 	var top := y0 + plinth + levels * _h
 	_find_doors(d)
 	for q: Array in d.get("doors", []):
@@ -517,6 +527,44 @@ func _outline(d: Dictionary) -> void:
 	var roof: Array = d["roof"]
 	for i in range(0, roof.size(), 3):
 		_b.tri("roof", Vector3(roof[i][0], top + 0.1, -roof[i][1]), Vector3(roof[i + 1][0], top + 0.1, -roof[i + 1][1]), Vector3(roof[i + 2][0], top + 0.1, -roof[i + 2][1]))
+
+## A tower of a modern city, or one part of it. Every wall is one quad, facade.gdshader draws the floors.
+func _tall(d: Dictionary) -> void:
+	var look := int(d["wall"])
+	var col := Color(d["color"][0], d["color"][1], d["color"][2], [1.0, 0.6, 0.3][look])
+	var stone := Color(0.75, 0.74, 0.72) if look < 2 else Color(col.r, col.g, col.b)
+	var top: float = d["top"]
+	var hangs: bool = d["base"] > 2.0
+	var low: float = d["y"] + d["base"] if hangs else d["low"] - 1.0
+	var lobby: float = low if hangs else minf(d["y"] + 4.6, top)
+	for ring: Array in d["rings"]:
+		var along := 0.0
+		for i in ring.size():
+			var c: Array = ring[(i + 1) % ring.size()]
+			var a := Vector3(ring[i][0], 0, -ring[i][1])
+			var e := Vector3(c[0], 0, -c[1])
+			var length := a.distance_to(e)
+			if length < 0.02:
+				continue
+			var n := ((e - a) / length).cross(Vector3.UP)
+			if top - lobby > 0.05:
+				_b.quad("facade", a + Vector3.UP * lobby, e + Vector3.UP * lobby, e + Vector3.UP * top, a + Vector3.UP * top, col, Rect2(along, 0.001, length, top - lobby))
+			if not hangs:
+				# The ground floor: high dark glass under a stone edge.
+				_b.quad("glass" if length > 2.0 else "plain", a + Vector3.UP * low, e + Vector3.UP * low, e + Vector3.UP * (lobby - 0.7), a + Vector3.UP * (lobby - 0.7), Color.WHITE if length > 2.0 else stone * 0.6)
+				_b.quad("plain", a + Vector3.UP * (lobby - 0.7), e + Vector3.UP * (lobby - 0.7), e + Vector3.UP * lobby, a + Vector3.UP * lobby, stone)
+				var posts := int(length / 6.0)
+				for k in posts:
+					_slab("plain", a.lerp(e, (k + 0.5) / posts) + Vector3.UP * (low + lobby) / 2 + n * 0.06, n, Vector3(0.45, lobby - low, 0.3), stone)
+			along += length
+	var roof: Array = d["roof"]
+	for i in range(0, roof.size(), 3):
+		var p: Array[Vector3] = []
+		for k in 3:
+			p.append(Vector3(roof[i + k][0], 0, -roof[i + k][1]))
+		_b.tri("roof", p[0] + Vector3.UP * top, p[1] + Vector3.UP * top, p[2] + Vector3.UP * top)
+		if hangs:
+			_b.tri("plain", p[0] + Vector3.UP * low, p[2] + Vector3.UP * low, p[1] + Vector3.UP * low, stone)
 
 func _find_doors(d: Dictionary) -> void:
 	for i in d.get("doors", []).size():

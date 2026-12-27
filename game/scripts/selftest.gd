@@ -127,7 +127,7 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 	# Name, camera [east, north, height above the ground], target, time, quality.
-	for s: Array in CHEKHOV if World.city == "chekhov" else [
+	for s: Array in CHEKHOV if World.city == "chekhov" else _any_city() if World.city != "moscow" else [
 		["home_evening", [22, 13, 1.7], [-20, 4, 6], 2, 2],
 		["home_day", [-34, 36, 5.0], [10, 2, 12], 1, 2],
 		["entrance_morning", [2, 15, 1.7], [-6, 3, 2.0], 0, 2],
@@ -227,6 +227,19 @@ func _ready() -> void:
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [out, s[0]])
 		print("saved ", s[0])
 	get_tree().quit()
+
+## Pictures of a city that make city has made: around its start, and any others from --view=name,east,north,up,east,north,up,time
+func _any_city() -> Array:
+	var c: Array = World.spec["cars"][0]["at"]
+	var w: Array = World.spec["walker"]["at"]
+	var a: Array = World.spec["street"]["at"]
+	var e: Array = World.spec["street"]["to"]
+	var list := [["start", [w[0], w[1], 2.0], [c[0], c[1], 1.0], 1, 2], ["street", [a[0], a[1], 1.7], [e[0], e[1], 3.0], 1, 2], ["street_eve", [a[0], a[1], 1.7], [e[0], e[1], 3.0], 2, 2], ["street_night", [e[0], e[1], 1.7], [a[0], a[1], 3.0], 3, 2], ["above", [w[0] - 60, w[1] - 60, 45], [w[0] + 40, w[1] + 40, 5], 1, 2]]
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--view="):
+			var v := arg.substr(7).split(",")
+			list.append([v[0], [float(v[1]), float(v[2]), float(v[3])], [float(v[4]), float(v[5]), float(v[6])], int(v[7]), 2])
+	return list
 
 func _key(k: Key, on: bool) -> void:
 	var e := InputEventKey.new()
@@ -384,7 +397,7 @@ func _crossings(yard: Yard) -> void:
 	await _wait(1.0)
 	yard.walker.global_position = car.global_position + car.global_basis.x * 1.3 + Vector3.UP * 0.4
 	yard.toggle_car()
-	for q: Array in CROSSINGS[World.city]:
+	for q: Array in CROSSINGS.get(World.city, []):
 		var d := Vector3(q[2], 0, -q[3]).normalized()
 		var o := Vector3(q[0], 0, -q[1])
 		yard.world.load_now(o)

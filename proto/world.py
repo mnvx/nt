@@ -4,7 +4,7 @@ Run proto/fetch.py first. The Go tool `citygen` may replace both later.
 World axes in the output: X east, Y up, Z south, meters from the center of the city in game/cities/<city>.json.
 Usage: world.py [--city name] [--only ix,iy;ix,iy] [--radius m]
 """
-import heapq, json, math, os, random, shutil, struct, sys, time, zlib
+import heapq, json, math, os, random, re, shutil, struct, sys, time, zlib
 from multiprocessing import get_all_start_methods, get_context
 import numpy as np
 import shapely
@@ -14,7 +14,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
-from city import CACHE as C, DATA, FIX as fix, LAT as LAT0, LON as LON0, SPEC, arg
+from city import CACHE as C, CITY, DATA, FIX as fix, LAT as LAT0, LON as LON0, ROOT, SPEC, arg
 
 T0 = time.time()
 OUT = DATA + '/tiles'
@@ -25,6 +25,8 @@ SUB = TILE * 2                                    # raster cells of 0.5 m per ti
 say = lambda *a: __name__ == '__main__' and print('%5.1f s' % (time.time() - T0), *a, flush=True)
 loc = lambda q: ((q['lon'] - LON0) * KX, (q['lat'] - LAT0) * KY)
 load = lambda k: json.load(open(f'{C}/osm5_{k}.json'))['elements']
+STYLE = SPEC.get('style', 'soviet'); MODERN = STYLE != 'soviet'; DESERT = STYLE == 'desert'; NEW = 'style' in SPEC       # NEW: made by proto/newcity.py
+HAND = -1 if SPEC.get('left') else 1              # the side of the road where cars drive
 TOWN = fix.get('town', False)                     # a small town, see its corrections
 S = fix.get('px_to_m')                             # the scale of a picture where the author marked places
 px = lambda q: (S['x0'] + q[0] * S['scale'], S['y0'] - q[1] * S['scale'])
@@ -82,6 +84,25 @@ for e in fix.get('extra_buildings', []):           # houses that OSM does not ha
     a, z = np.array(e['line'], float); u = (z - a) / np.linalg.norm(z - a); c = [tuple(a + u * q[0] + np.array([-u[1], u[0]]) * q[1]) for q in e['shape']]
     B.append({'id': e['id'], 't': {'building': 'yes'}, 'p': orient(Polygon(c), 1.0), 'corners': c, 'extra': e})
 RAVINE = {r['river']: r for r in fix.get('ravines', [])}
+def meters(t, *keys):
+    for k in keys:
+        m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(ft|')?", str(t.get(k, '')))
+        if m: return float(m[1].replace(',', '.')) * (0.3048 if m[2] else 1)
+    return 0.0
+if NEW:                                           # towers of several parts: every part has its own outline, bottom and top
+    whole = STRtree([b['p'] for b in B])
+    for e in load('extra'):
+        t = e.get('tags', {})
+        if 'building:part' not in t: continue
+        for p in polys(area_of(e)):
+            c = p.representative_point(); own_ = [k for k in whole.query(c, predicate='intersects')]
+            low = meters(t, 'min_height') or meters(t, 'building:min_level') * 3.6; top_ = meters(t, 'height') or (meters(t, 'building:levels') * 3.6)
+            if p.area > 4 and own_: B[min(own_, key=lambda k: B[k]['p'].area)].setdefault('parts', []).append({'p': p, 'low': low, 'top': top_, 't': t})
+    for b in B:
+        if 'parts' not in b: continue
+        g = unary_union([q['p'] for q in b['parts'] if q['low'] < 4]).intersection(b['p'])
+        if g.area < 0.5 * b['p'].area: b['rest'] = True      # the parts only stand on the outline
+        else: b['foot'] = g                                  # the rest of the outline is ground
 wood, water, parks, play, pitch, barrier, streams, rails = [], [], [], [], [], [], [], []; tracks = []
 barrier += [(f['kind'], LineString(f['line'])) for f in fix.get('fences', [])]
 for e in load('areas'):
@@ -94,6 +115,24 @@ for e in load('areas'):
         tracks.append({'id': e['id'], 't': t, 'l': shapely.segmentize(l, 12.0), 'k': 'rail', 'hw': 1.9, 'tram': t['railway'] == 'tram', 'wood': 'service' in t, 'bridge': t.get('bridge', 'no') not in ('no', '')})
     dst = wood if t.get('natural') in ('wood', 'scrub') or t.get('landuse') == 'forest' else water if t.get('natural') == 'water' else parks if t.get('amenity') == 'parking' and t.get('parking') not in ('underground', 'multi-storey', 'rooftop') else play if t.get('leisure') in ('playground', 'fitness_station') else pitch if t.get('leisure') == 'pitch' else None
     if dst is not None: dst += polys(area_of(e))
+SEA = []
+def make_sea():
+    """The coast is drawn so that the water is on its right."""
+    coast = [LineString([loc(q) for q in e['geometry'] if q]) for e in load('extra') if e.get('tags', {}).get('natural') == 'coastline']
+    if not coast: return
+    frame = box(-HALF, -HALF, HALF, HALF); faces = list(polygonize(unary_union([l.intersection(frame) for l in coast] + [frame.exterior]))); votes = [0.0] * len(faces); st = STRtree(faces)
+    for l in coast:
+        c = list(l.coords)
+        for a, z in zip(c, c[1:]):
+            d = math.dist(a, z)
+            if d < 0.5: continue
+            for s in (1, -1):
+                q = Point((a[0] + z[0]) / 2 + (z[1] - a[1]) / d * 0.2 * s, (a[1] + z[1]) / 2 - (z[0] - a[0]) / d * 0.2 * s)
+                for k in st.query(q, predicate='intersects'): votes[k] += d * s
+    sea = shapely.make_valid(unary_union([f for f, v in zip(faces, votes) if v > 0])); shapely.prepare(sea)
+    for x in range(-HALF, HALF, 400):             # small pieces: one shape of the whole sea is slow to work with
+        for y in range(-HALF, HALF, 400): SEA.extend(polys(box(x, y, x + 400, y + 400).intersection(sea)))
+if NEW: make_sea()
 say('ways', len(W), 'buildings', len(B), 'woods', len(wood), 'water', len(water), 'parking', len(parks))
 
 # --- Terrain ----------------------------------------------------------------
@@ -109,6 +148,10 @@ for x, y in files:
 for y, x in zip(*np.nonzero(np.abs(mos - np.median(mos)) > 300)) if fix.get('mend_heights') else ():     # broken points of the height map: thousands of meters below the ground
     row = mos[y, max(0, x - 6):x + 7]; mos[y, x] = np.median(row[np.abs(row - np.median(mos)) <= 300])
 mpp = 156543.03 * math.cos(math.radians(LAT0)) / 2 ** Z
+if SEA: mos = np.maximum(mos, -5)                 # the height map also knows the bottom of the sea
+if NEW:                                           # the height map feels tall houses as hills: cut everything narrower than 170 m
+    n_ = int(85 / mpp); slide = lambda a, f: f(np.lib.stride_tricks.sliding_window_view(np.pad(a, ((n_, n_), (0, 0)), mode='edge'), 2 * n_ + 1, axis=0), axis=-1)
+    for f in (np.min, np.max): mos = slide(slide(mos, f).T, f).T
 k = np.exp(-0.5 * (np.arange(-24, 25) / (40 / mpp)) ** 2).astype(np.float32); k /= k.sum()
 def blur(a):
     p = np.pad(a, ((24, 24), (0, 0)), mode='edge'); o = np.zeros_like(a)
@@ -126,7 +169,7 @@ def bil(h, x, y):
     a = np.clip((np.asarray(x, float) + HALF) / CELL, 0, N - 1.001); b = np.clip((np.asarray(y, float) + HALF) / CELL, 0, N - 1.001)
     i, j = a.astype(int), b.astype(int); a, b = a - i, b - j
     return (h[j, i]*(1-a) + h[j, i+1]*a)*(1-b) + (h[j+1, i]*(1-a) + h[j+1, i+1]*a)*b
-H -= float(bil(H, 0, 0)); raw = H.copy()
+ZERO = float(bil(H, 0, 0)); H -= ZERO; raw = H.copy()
 pin = np.zeros(H.shape, bool)
 def cells(geom, grow=0.0):
     """Grid points within `grow` meters of a shape."""
@@ -147,6 +190,9 @@ for b in B:                                       # a building in a slope: its r
 for p in water:
     c = np.array(p.exterior.coords); lvl = float(np.percentile(bil(raw, c[:, 0], c[:, 1]), 15)) - 0.7
     j, i = cells(p, 1.0); H[j, i] = lvl; pin[j, i] = True
+for p in SEA:
+    j, i = cells(p); H[j, i] = -ZERO - 1.2; pin[j, i] = True
+water += SEA
 free = raw
 def relax(h, pin, free, n, keep):
     for _ in range(n):
@@ -381,6 +427,13 @@ for b in B:
     if r.geom_type != 'Polygon': continue
     c = list(r.exterior.coords)[:4]; e = [math.dist(c[i], c[(i + 1) % 4]) for i in range(4)]
     b['mrr'] = (max(e), min(e)); kind = t.get('building')
+    if NEW:
+        m = meters(t, 'height') or b['lv'] * (3.3 if kind in ('apartments', 'residential') else 3.7)
+        if not m and MODERN: m = 3.6 * ({'apartments': 6, 'residential': 5, 'office': 6, 'commercial': 4, 'hotel': 8, 'house': 2, 'villa': 2}.get(kind) or (2 if p.area < 700 else 3 if p.area < 1500 else 4 if p.area < 4000 else 3))
+        if not b['lv'] and (MODERN or m): b['lv'] = max(1, round(m / 3.6))
+        for q in b.get('parts', []): q['top'] = max(q['top'] or m or 8.0, q['low'] + 1.0)
+        if 'parts' in b or m >= 22 and (MODERN or b['lv'] > 25): b['tall'] = m
+        if MODERN or 'tall' in b: continue
     if TOWN and kind == 'yes' and 'addr:housenumber' in t and b['lv'] >= 3 and not {'shop', 'amenity', 'office', 'leisure'} & set(t): kind = 'apartments'
     if not b['lv']: b['lv'] = {'apartments': 9, 'residential': 5, 'dormitory': 5, 'school': 3, 'hospital': 5, 'university': 4, 'college': 4, 'office': 4, 'hotel': 9}.get(kind, 0)
     if kind not in ('apartments', 'residential', 'dormitory') or not (3 if TOWN else 4) <= b['lv'] <= 17 or str(b['id']) in fix.get('houses', {}) or max(e) < 34 or not 9 <= min(e) <= 18 or p.area < 0.82 * r.area: continue
@@ -508,7 +561,7 @@ def make_signals():
     def side_of(n, u): return int(abs(math.cos(math.atan2(u[1], u[0]) - axis[root(n)][1])) < 0.7071) if root(n) in axis else 0
     def put(n, u, w, d, side, veh, man):
         x, y = pos[n][0] - u[0] * d, pos[n][1] - u[1] * d; one = not any(q[1] is w and q[3] and q[2] for q in nb[n]); wide = w['hw'] >= (4.4 if one else 6.4)
-        posts.append((x, y, u[0], u[1], side, w['hw'], veh, (w['hw'] * (1.0 if one else 0.5)) if veh and side > 0 and wide else 0, man, side_of(n, u), root(n) * 7 % 60))
+        posts.append((x, y, u[0], u[1], side * HAND, w['hw'], veh, (w['hw'] * (1.0 if one else 0.5)) if veh and side > 0 and wide and HAND > 0 else 0, man, side_of(n, u), root(n) * 7 % 60))
     stops = {}
     for (n, prev), w in come.items():
         b = back(n, prev, 45); hit = False
@@ -558,7 +611,7 @@ def make_stops():
         pts.append((rank, e['id'], p, t))
     lt = STRtree([q[2] for q in lines_]); near = {}
     for rank, id_, p, t in sorted(pts, key=lambda q: q[:2]):
-        tram = t.get('railway') == 'tram_stop' or t.get('tram') == 'yes' and t.get('bus') != 'yes' and t.get('highway') != 'bus_stop'; at = Point(p); name = t.get('name', '')
+        tram = t.get('railway') == 'tram_stop' or t.get('tram') == 'yes' and t.get('bus') != 'yes' and t.get('highway') != 'bus_stop'; at = Point(p); name = MODERN and (t.get('name:en') or t.get('int_name')) or t.get('name', '')
         # the same stop drawn twice: a platform and a point, or a point on the rails
         same = [s for s in STOPS if math.dist(s['p'], p) < (45 if rank >= 2 else 25 if rank >= 1 else 9) and (rank < 2 or s['name'] == name or math.dist(s['p'], p) < 20)]
         if same:
@@ -570,15 +623,42 @@ def make_stops():
         k = min(c)[1]; w = cars[k] if k >= 0 else tracks[-1 - k]; l = w['l']; s = min(max(l.project(at), 0.5), max(l.length - 0.5, 0.5)); q = l.interpolate(s); a, b = l.interpolate(max(s - 1.5, 0)), l.interpolate(min(s + 1.5, l.length)); d = math.dist(a.coords[0], b.coords[0])
         if d < 0.1: continue
         u = ((b.x - a.x) / d, (b.y - a.y) / d); side = u[0] * (p[1] - q.y) - u[1] * (p[0] - q.x)          # above zero: to the left of the line
-        if abs(side) < 1.2: side = 1 if any(s_['name'] == name and s_['w'] is w and s_['side'] < 0 and math.dist(s_['p'], p) < 90 for s_ in STOPS) else -1     # drawn on the road itself
+        if abs(side) < 1.2: side = 1 if any(s_['name'] == name and s_['w'] is w and s_['side'] < 0 and math.dist(s_['p'], p) < 90 for s_ in STOPS) else -HAND     # drawn on the road itself
         n = (-u[1], u[0]) if side > 0 else (u[1], -u[0]); o = w['t'].get('oneway')
-        go = u if o in ('yes', '1') else (-u[0], -u[1]) if o == '-1' or side > 0 else u
+        go = u if o in ('yes', '1') else (-u[0], -u[1]) if o == '-1' or side * HAND > 0 else u
         refs = set(routes[id_])
         if not refs: refs = {lines_[k][0] for k in lt.query(q.buffer(9), predicate='intersects') if (lines_[k][1] == 'tram') == tram}
         roof = t.get('shelter') == 'yes' or t.get('covered') == 'yes' or 'shelter' not in t and t.get('bench') == 'yes' or any(math.dist(r, p) < 20 for r in roofs)
         STOPS.append({'id': id_, 'p': p, 'q': (q.x, q.y), 'n': n, 'u': go, 'hw': w['hw'], 'w': w, 'side': side, 'name': name, 'refs': refs, 'roof': roof, 'bench': t.get('bench') == 'yes', 'tram': tram})
     say('stops', len(STOPS), 'with a roof', sum(s['roof'] for s in STOPS), 'with a name', sum(bool(s['name']) for s in STOPS), 'with routes', sum(bool(s['refs']) for s in STOPS), 'trams', sum(s['tram'] for s in STOPS), near)
 make_stops(); stopt = STRtree([Point(s['q']) for s in STOPS])
+def choose_start():
+    """A straight quiet street near the center: three cars by its edge, the player beside them. Written into the file of the city."""
+    best = None; busy = unary_union([w['l'].buffer(w['hw']) for w in cars if w['bridge'] and w['l'].distance(Point(0, 0)) < 2500])
+    kinds = {'residential': 0, 'unclassified': 0, 'living_street': 60, 'tertiary': 60, 'secondary': 250, 'service': 300, 'primary': 500}
+    for span, far_ in ((90, 1200), (60, 2500), (35, 5000)):
+        for w in cars:
+            cost0 = kinds.get(w['t']['highway'])
+            if cost0 is None or w['bridge'] or w['t'].get('access') in ('private', 'no') or w['l'].distance(Point(0, 0)) > far_: continue
+            for s in np.arange(4, w['l'].length - span - 4, 12.0):
+                a, m, z = [np.array(w['l'].interpolate(s + span * k).coords[0]) for k in (0, 0.5, 1)]; u = (z - a) / (np.linalg.norm(z - a) or 1); cost = cost0 + float(np.linalg.norm(a))
+                if np.linalg.norm(z - a) < span * 0.997 or best and cost >= best[0]: continue
+                if w['t'].get('oneway') == '-1': a, u = z, -u
+                l = LineString([a, a + u * span]); right = np.array([u[1], -u[0]]) * HAND; spots = LineString([a + u * 6 + right * w['hw'], a + u * 26 + right * w['hw']]).buffer(2.0)
+                if abs(float(hy(*(a + u * 26)) - hy(*a))) > 1.5 or l.buffer(25).intersects(busy) or any(B[k]['p'].distance(l) < w['hw'] + 1.5 for k in btree.query(l.buffer(w['hw'] + 2))) or stopt.query(spots.buffer(8)).size: continue
+                if any(v is not w and spots.intersects(v['l'].buffer(v['hw'])) for v in (cars[k] for k in ctree.query(spots.buffer(8)))) or any(p.intersects(spots) for p in water if p.distance(Point(a)) < 60): continue
+                best = (cost, a, u, right, w, span)
+        if best: break
+    if not best: raise SystemExit('No street for the start near the center, choose another place')
+    _, a, u, right, w, span = best; lane = 0 if w['t'].get('oneway') in ('yes', '1', '-1') else w['hw'] / 2; turn = round(math.atan2(u[0], -u[1]), 4); pt = lambda f, r_: [round(float(v), 2) for v in a + u * f + right * r_]
+    SPEC['cars'] = [{'kind': k, 'at': pt(20 - 7 * i, w['hw'] - 1.15), 'turn': turn} for i, k in enumerate(('fusion', 'creta', 'lada') if MODERN else ('lada', 'fusion', 'creta'))]
+    posts_ = [q[:2] for k in lamps for q in lamps[k]]; free_ = lambda f: min([math.dist(pt(f, w['hw'] + 1.0), q) for q in posts_], default=9) > 2      # not into a lamp post
+    SPEC['walker'] = {'at': pt(max((15.5, 13.5, 17.5, 11.5, 19.5), key=lambda f: (free_(f), -abs(f - 15.5))), w['hw'] + 1.0), 'turn': round((turn + math.pi) % math.tau, 4)}; SPEC['street'] = {'at': pt(min(30, span * 0.4), lane), 'to': pt(span, lane)}
+    file = f'{ROOT}/game/cities/{CITY}.json'
+    with open(file + '.tmp', 'w', encoding='utf-8') as f: json.dump(SPEC, f, ensure_ascii=False, indent='\t')
+    os.replace(file + '.tmp', file)
+    say('start:', w['t'].get('name:en') or w['t'].get('name', 'a street without a name'), w['t']['highway'], 'at', SPEC['walker']['at'])
+if 'cars' not in SPEC and __name__ == '__main__': choose_start()
 order = lambda r: sorted(r, key=lambda s: (int(''.join(c for c in s if c.isdigit()) or 9999), s))
 def place_stops(tile, solid, foot):
     """Finds a free place for every stop close to this tile: [(stop, middle of the place, shelter or not, sign)] and the pavements."""
@@ -793,6 +873,10 @@ def tower_doors(b, q, near):
 
 def style_of(b):
     t, p, lv, kind = b['t'], b['p'], b['lv'], b['t'].get('building')
+    if MODERN:                                    # tall houses do not come here
+        if kind in ('industrial', 'warehouse', 'hangar', 'manufacture', 'garages', 'garage'): return ('hall', 3) if p.area > 700 else ('garage', 1)
+        if kind in ('supermarket', 'retail'): return 'shop', max(1, min(lv, 5))
+        return ('cottage', min(lv, 3)) if p.area < 700 and lv <= 3 else ('public', min(lv, 7))
     if lv >= 6: return 'tower', min(lv, 45)
     if kind in ('industrial', 'warehouse', 'hangar', 'manufacture', 'garages', 'garage', 'supermarket', 'retail') or t.get('landuse') == 'garages':
         if kind in ('garages', 'garage'): return ('hall', max(3, lv)) if p.area > 2200 else ('garage', max(1, lv))
@@ -806,6 +890,19 @@ def style_of(b):
         if p.area < 260: return 'cottage', min(lv or (2 if p.area > 110 and b['id'] % 3 == 0 else 1), 3)
     if p.area > 900: return 'public', lv or 2
     return ('small', max(1, min(lv, 3)))
+GLASS = [(98, 122, 140), (74, 92, 108), (112, 132, 134), (88, 110, 128), (120, 116, 104), (62, 78, 90)]
+PLASTER = [(206, 190, 160), (222, 214, 198), (190, 172, 146), (214, 206, 194), (176, 164, 150)] if DESERT else [(196, 190, 180), (170, 120, 96), (214, 208, 196), (150, 146, 142), (186, 164, 130)]
+def tall_look(b, t):
+    """0: a wall of glass, 1: bands of glass between the floors, 2: a wall with windows; and its color."""
+    kind = t.get('building:part') if t.get('building:part') not in (None, 'yes') else b['t'].get('building'); i = b['id'] // 7; stuff = t.get('building:material', b['t'].get('building:material', ''))
+    look = 0 if stuff in ('glass', 'mirror') else (2, 2, 2, 1)[i % 4] if kind in ('apartments', 'residential', 'hotel') else (0, 0, 1)[i % 3] if kind in ('office', 'commercial') else (0, 2, 1, 2, 0)[i % 5]
+    col = re.fullmatch('#([0-9a-fA-F]{6})', t.get('building:colour', b['t'].get('building:colour', '')))
+    return look, tuple(int(col[1][k:k + 2], 16) for k in (0, 2, 4)) if col else GLASS[i % 6] if look < 2 else PLASTER[i % 5]
+def volumes(b):
+    """What a tall house consists of: (outline, bottom, top above the ground, look, color)."""
+    out = [(q['p'], q['low'], q['top'], *tall_look(b, q['t'])) for q in b.get('parts', [])]
+    if not out or 'rest' in b: out.append((b['p'], 0.0, b['tall'] if not out else min(b['tall'], min([q['low'] for q in b['parts'] if q['low'] >= 4], default=b['tall'])), *tall_look(b, b['t'])))
+    return out
 def pitched(b, q, ox, oy):
     """The ridge of the roof of a village house: along its longer side, with gables or without them."""
     r = q.minimum_rotated_rectangle; c = list(r.exterior.coords)
@@ -815,12 +912,14 @@ def pitched(b, q, ox, oy):
     return {'pitch': [round(o.x - v[0] - ox, 2), round(o.y - v[1] - oy, 2), round(o.x + v[0] - ox, 2), round(o.y + v[1] - oy, 2), round(min(max(D * (0.42 if gable else 0.34), 0.7), 4.0), 2), int(gable)]}
 HEIGHT = {'tower': 2.8, 'public': 3.3, 'hall': 3.5, 'shop': 4.0}
 
+SOIL = (172, 150, 116, 255) if DESERT else (84, 98, 50, 255)      # the ground far away
+
 def make_tile(key, snap=False):
     ix_, iy_ = key; ox, oy = ix_ * TILE, iy_ * TILE; rnd = random.Random(ix_ * 7919 + iy_ * 104729 + 33)
     tile = box(ox, oy, ox + TILE, oy + TILE); big = tile.buffer(32, join_style='mitre'); mine = lambda x, y: ox <= x < ox + TILE and oy <= y < oy + TILE
     info = {}; pk = Pack()
     # Water owns its area, then buildings, then roads, then the rest.
-    bs = [B[q] for q in btree.query(big)]; allb = unary_union([b['p'] for b in bs])
+    bs = [B[q] for q in btree.query(big)]; allb = unary_union([b.get('foot', b['p']) for b in bs])
     holes = [g for b in bs for g in b.get('open', [])]; through = unary_union([g for b in bs for g in b.get('pass', [])])
     if holes: allb = allb.difference(unary_union(holes))
     wat = unary_union([water[q] for q in watert.query(big)] + [streams[q] for q in streamt.query(big)]).intersection(big)
@@ -918,6 +1017,15 @@ def make_tile(key, snap=False):
         if not mine(c.x, c.y): continue
         by = b['y'] if b['p'].area > 60 else float(hy(c.x, c.y)); q = orient(b['p'].simplify(0.25), 1.0)
         if not q.is_valid or q.is_empty or q.geom_type != 'Polygon': q = orient(b['p'], 1.0)
+        if 'tall' in b:
+            for v, low_, high_, look, col in volumes(b):
+                for q in polys(v.simplify(0.15)):
+                    q = orient(q, 1.0); ys = [float(hy(*c)) for c in q.exterior.coords]
+                    info['buildings'].append({'id': b['id'], 'style': 'tall', 'wall': look, 'color': [round(c / 255, 3) for c in col], 'levels': 1, 'y': round(by, 2), 'base': round(low_, 2), 'top': round(by + high_, 2), 'low': round(min(ys), 2), **({'solid': []} if low_ > 2 else {}),
+                        'rings': [[[round(x - ox, 2), round(y - oy, 2)] for x, y in list(r.coords)[:-1]] for r in [q.exterior] + list(q.interiors)],
+                        'roof': [[round(z, 2) for z in (x - ox, y - oy)] for s in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(s, 1.0).exterior.coords)[:3]]})
+                    far.append((q, by + low_ if low_ > 2 else by - 3, by + high_, (*col, 64 if look < 2 else 128), b['id']))
+            continue
         rings = [[[round(x - ox, 2), round(y - oy, 2)] for x, y in list(r.coords)[:-1]] for r in [q.exterior] + list(q.interiors)]
         pt_ = lambda v: [round(float(v[0]) - ox, 2), round(float(v[1]) - oy, 2)]
         if str(b['id']) in fix.get('houses', {}):
@@ -944,7 +1052,7 @@ def make_tile(key, snap=False):
         else:
             st, lv = style_of(b); roof = [[round(z, 2) for z in (x - ox, y - oy)] for s in shapely.constrained_delaunay_triangles(q).geoms for x, y in list(orient(s, 1.0).exterior.coords)[:3]]
             ys = [float(hy(*c)) for c in q.exterior.coords]
-            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **(pitched(b, q, ox, oy) if TOWN and st == 'cottage' else {}), **({'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q))]} if st == 'tower' else {})}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
+            info['buildings'].append({'id': b['id'], 'style': st, 'levels': lv, 'y': round(by, 2), 'low': round(min(ys), 2), 'rings': rings, 'roof': roof, **(pitched(b, q, ox, oy) if (TOWN or STYLE == 'world') and st == 'cottage' else {}), **({'doors': [pt_(v) + [round(float(n[0]), 4), round(float(n[1]), 4)] + f for v, n, f in tower_doors(b, q, near_ent(q))]} if st == 'tower' else {})}); top = by + lv * HEIGHT.get(st, 3.1) + (1.1 if st == 'tower' else 0.6 if st == 'public' else 0) + 0.6
         far.append((q, by - 3, top, st, b['id']))
     if fix.get('monuments'): info['monuments'] = [{'kind': m['kind'], 'x': round(m['at'][0] - ox, 2), 'y': round(float(hy(*m['at'])) + CURB, 2), 'z': round(oy - m['at'][1], 2), 'turn': m['turn']} for m in fix['monuments'] if mine(*m['at'])]
     # fences
@@ -995,7 +1103,7 @@ def make_tile(key, snap=False):
                 f = affinity.translate(affinity.rotate(box(-0.95, -2.25, 0.95, 2.25), ang, origin=(0, 0), use_radians=True), x, y)
                 if not zone.contains(f) or f.distance(allb) < 1 or any(f.distance(o) < 0.45 for o in taken[-60:]): continue
                 taken.append(f)
-                if rnd.random() < 0.72 and not any(math.dist((x, y), q) < 1.3 for q in fix.get('free_spots', [])):
+                if rnd.random() < 0.72 and not any(math.dist((x, y), q) < 1.3 for q in fix.get('free_spots', [])) and not any(math.dist((x, y), q['at']) < 4 for q in SPEC['cars'] if NEW):
                     turn = ang + (math.pi if rnd.random() < .5 else 0); cars_.append((x - ox, oy - y, turn)); si, co = math.sin(turn), math.cos(turn)
                     # The ground in front, behind, right and left. A car park can go over the edge of its tile, so the game can not look it up there.
                     at_ = [(x + si * 1.35, y - co * 1.35), (x - si * 1.35, y + co * 1.35), (x + co * 0.8, y + si * 0.8), (x - co * 0.8, y - si * 0.8)]
@@ -1033,9 +1141,18 @@ def make_tile(key, snap=False):
         while d <= l.length:
             q = l.interpolate(d); d += row['step']; x, y = q.x + rnd.uniform(-.2, .2), q.y + rnd.uniform(-.2, .2)
             if mine(x, y) and not ban.contains(Point(x, y)): plant(x, y, 3.0)
+    if DESERT:                                    # palms along the streets
+        keep_ = unary_union([road.buffer(1.2), FOOT.buffer(0.5)]); shapely.prepare(keep_)
+        for w in ws:
+            if w['k'] != 'car' or w['bridge'] or w['t']['highway'] not in ('primary', 'secondary', 'tertiary', 'residential', 'unclassified'): continue
+            for s in np.arange(6 + w['id'] % 7, w['l'].length - 3, 13.0):
+                q, e = w['l'].interpolate(s), w['l'].interpolate(s + 0.5); d = math.dist(q.coords[0], e.coords[0]) or 1
+                for side in (1, -1):
+                    x, y = q.x - (e.y - q.y) / d * side * (w['hw'] + 2.6), q.y + (e.x - q.x) / d * side * (w['hw'] + 2.6)
+                    if mine(x, y) and not keep_.contains(Point(x, y)) and allb.distance(Point(x, y)) > 2.5 and not wat.contains(Point(x, y)) and not any(h[4].distance(Point(x, y)) < 2 for h in halts) and all(math.dist(o, (x, y)) > 2.5 for o in sat): plant(x, y, 8.0)
     X = np.array([(rnd.uniform(ox + 1, ox + TILE - 1), rnd.uniform(oy + 1, oy + TILE - 1), rnd.random()) for _ in range(1500)]); P = shapely.points(X[:, 0], X[:, 1]); inw = shapely.contains(wd, P); ok = ~shapely.contains(ban, P)
     for (x, y, r), i, o in zip(X, inw, ok):
-        if o and r < (0.95 if i else 0.13): plant(x, y, 6.6 if i else 7.5)
+        if o and r < ((0.4 if i else 0.03) if DESERT else 0.95 if i else 0.13): plant(x, y, 6.6 if i else 7.5)
     if tr: t = np.array(tr); pk.add('trees', np.stack([t[:, 0]-ox, hy(t[:, 0], t[:, 1]) + CURB, oy-t[:, 1]], 1), '<f4')
     lv = []
     for x, y, a, h, hw in lamps[key]:
@@ -1073,7 +1190,7 @@ def make_tile(key, snap=False):
     rs = [(p.simplify(1.0), (52, 52, 54, 255)) for p in polys(road.intersection(tile).buffer(-1.4).buffer(1.4))] + [(p.simplify(1.5), (38, 58, 74, 255)) for p in polys(wat.intersection(tile))] + [(p.simplify(0.8), (92, 87, 82, 255)) for p in polys(BAL.intersection(tile).buffer(-0.6))]
     for i in range(0, TILE, g10):
         for j in range(0, TILE, g10):
-            a, b = ox + i, oy + j; inw_ = wd.contains(Point(a + 12, b + 12)); col = (58, 74, 34, 255) if inw_ else (84, 98, 50, 255)
+            a, b = ox + i, oy + j; inw_ = wd.contains(Point(a + 12, b + 12)); col = (58, 74, 34, 255) if inw_ and not DESERT else SOIL
             p = [(x - ox, float(bil(H, x, y)) - 0.1, oy - y) for x, y in ((a, b), (a + g10, b), (a + g10, b + g10), (a, b + g10))]; quad(p[0], p[3], p[2], p[1], col)
     for q, col in rs:
         if q.is_empty or q.geom_type != 'Polygon': continue
@@ -1088,8 +1205,8 @@ def make_tile(key, snap=False):
     for q, y0, y1, st, i in far:
         c = [st] if isinstance(st, tuple) else PAINT.get(st, [(186, 185, 180), (172, 160, 140)]); c = c[i % len(c)]; q = q.simplify(0.8)
         if q.geom_type != 'Polygon' or q.is_empty: continue
-        prism(orient(q, 1.0), y0, y1, (*c, 128 if isinstance(st, tuple) or st in ('tower', 'public') else 255), (46, 46, 48, 255))
-    for p in polys(wd.difference(unary_union([road.buffer(3), allb.buffer(4), wat.buffer(2)])).buffer(-1.5).simplify(3)):
+        prism(orient(q, 1.0), y0, y1, c if len(c) == 4 else (*c, 128 if isinstance(st, tuple) or st in ('tower', 'public') else 255), (46, 46, 48, 255))
+    for p in [] if DESERT else polys(wd.difference(unary_union([road.buffer(3), allb.buffer(4), wat.buffer(2)])).buffer(-1.5).simplify(3)):
         if p.area < 60: continue
         for q in polys(p.intersection(tile)):
             q = orient(shapely.segmentize(q, 25), 1.0); c = q.representative_point(); hh = float(bil(H, c.x, c.y))
@@ -1126,8 +1243,16 @@ if __name__ == '__main__':
         def quad(a, b, c, d, col): fv.extend((a, b, c, a, c, d)); fc.extend([col] * 6)
         for i, j in keys:
             x, y = i * st, j * st; c = wood and any(wood[q].contains(Point(x + 100, y + 100)) for q in woodt.query(Point(x + 100, y + 100))); wa = any(water[q].contains(Point(x + 100, y + 100)) for q in watert.query(Point(x + 100, y + 100)))
-            p = [(a, float(bil(H, a, b)) - 4, -b) for a, b in ((x, y), (x + st, y), (x + st, y + st), (x, y + st))]; quad(p[0], p[3], p[2], p[1], (38, 58, 74, 255) if wa else (50, 72, 28, 255) if c else (84, 98, 50, 255))
+            p = [(a, float(bil(H, a, b)) - 4, -b) for a, b in ((x, y), (x + st, y), (x + st, y + st), (x, y + st))]; quad(p[0], p[3], p[2], p[1], (38, 58, 74, 255) if wa else (50, 72, 28, 255) if c and not DESERT else SOIL)
         for b in B:
+            if 'tall' in b:
+                for v, low_, high_, look, col in volumes(b) if math.dist((0, 0), b['p'].centroid.coords[0]) < RADIUS + 200 else []:
+                    if high_ < 28 or v.area < 60: continue
+                    for q in polys(v.simplify(1.5)):
+                        q = orient(q, 1.0); y0, y1 = b['y'] + (low_ if low_ > 2 else -6), b['y'] + high_ - 0.5; c = list(q.exterior.coords)
+                        for a, d in zip(c, c[1:]): quad((d[0], y0, -d[1]), (a[0], y0, -a[1]), (a[0], y1, -a[1]), (d[0], y1, -d[1]), (*col, 64 if look < 2 else 128))
+                        for s in shapely.constrained_delaunay_triangles(q).geoms: s = list(orient(s, 1.0).exterior.coords)[:3]; fv.extend([(p[0], y1, -p[1]) for p in (s[0], s[2], s[1])]); fc.extend([(46, 46, 48, 255)] * 3)
+                continue
             if b['lv'] < 9 or b['p'].area < 150: continue
             q = b['p'].simplify(2).buffer(-0.8)
             if q.geom_type != 'Polygon' or q.is_empty or math.hypot(q.centroid.x, q.centroid.y) > RADIUS + 200: continue
