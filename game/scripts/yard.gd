@@ -22,6 +22,7 @@ var quality := 2
 var in_car := false
 var _apart := 0.0               # s, until the walker and the car can touch again
 var cam_mode := 0
+var cam_slope := 0.0            # the slope of the road under the car, smoothed, minus is downhill
 var look := Vector2.ZERO
 var look_idle := 9.0
 var show_help := true
@@ -811,14 +812,20 @@ func update_camera(delta: float) -> void:
 		return
 	var yaw := atan2(t.basis.z.x, t.basis.z.z) + look.x
 	var back := Vector3(-sin(yaw), 0, -cos(yaw))
-	var target := t.origin + Vector3.UP * 1.15
-	var want := target + back * (5.6 + absf(car.speed) * 0.035) + Vector3.UP * (1.15 - look.y * 5.0)
+	# Over the roof of any car, and higher on the way down: the road ahead has to be seen.
+	var roof: float = car.spec.cabin.end.y
+	var nose := t.basis.z
+	var along := -(nose.x * back.x + nose.z * back.z)      # the camera may look at the car from the side
+	cam_slope = lerpf(cam_slope, clampf(nose.y / maxf(Vector2(nose.x, nose.z).length(), 0.3), -0.35, 0.35) * along, minf(1, delta * 4))
+	var far := 5.6 + (roof - 1.41) * 2.0 + absf(car.speed) * 0.035
+	var target := t.origin + Vector3.UP * roof
+	var want := target + back * far + Vector3.UP * (1.4 - look.y * 5.0 + maxf(-cam_slope, 0.0) * far)
 	want.y = maxf(want.y, ground_y(want.x, want.z) + 0.4) if car.global_position.y < ground_y(target.x, target.z) + 3.0 else want.y
 	var follow := 1.0 - exp(-delta * 9.0)
 	if cam.global_position.distance_to(want) > 25.0:
 		follow = 1.0
 	cam.global_position = cam.global_position.lerp(want, follow)
-	cam.look_at(target + Vector3.UP * 0.25)
+	cam.look_at(target - back * 4.0 + Vector3.UP * cam_slope * 4.0)
 	cam.fov = lerpf(cam.fov, 66.0 + minf(absf(car.speed), 35.0) * 0.4, minf(1, delta * 4))
 
 ## Shows frame rate and appends one line to perf.log every 10 s.
