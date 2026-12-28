@@ -15,6 +15,7 @@ static var city := "moscow"     # game/cities/<name>.json and game/data/<name>
 static var wanted := ""         # the choice in the menu, it is stronger than the command line
 static var spec := {}           # what is in the first of them
 static var style := "soviet"    # soviet, desert or world: what the houses, the ground and the trees look like
+static var time := 1            # 0 morning, 1 day, 2 evening, 3 night, Yard.set_time keeps it
 
 var radius := 5000.0
 var known := {}

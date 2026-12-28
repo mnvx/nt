@@ -36,7 +36,9 @@ const LOOKS := [
 	{"kind": 0, "wall": Color(0.62, 0.76, 0.6), "base": Color(0.34, 0.47, 0.36), "bars": Color(0.66, 0.78, 0.62), "rail": Color(0.5, 0.16, 0.08)},
 	{"kind": 2, "wall": Color(0.86, 0.76, 0.52), "base": Color(0.36, 0.1, 0.08), "bars": Color(0.04, 0.04, 0.045), "rail": Color(0.28, 0.13, 0.07)},
 	{"kind": 0, "wall": Color(0.36, 0.58, 0.78), "base": Color(0.24, 0.36, 0.5), "bars": Color(0.34, 0.54, 0.72), "rail": Color(0.4, 0.2, 0.12)},      # only for houses that ask for it
+	{"kind": 2, "wall": Color(0.92, 0.91, 0.88), "base": Color(0.46, 0.45, 0.43), "bars": Color(0.08, 0.08, 0.09), "rail": Color(0.28, 0.19, 0.12)},    # outside Russia: white walls, stone floors
 ]
+const CLEAN := 9
 const COMMON := 8                      # so many of them go to any house
 const LEAVES := [Color(0.24, 0.12, 0.09), Color(0.12, 0.12, 0.13), Color(0.25, 0.17, 0.12), Color(0.17, 0.2, 0.19), Color(0.27, 0.1, 0.08)]
 
@@ -92,7 +94,7 @@ func setup(mats: Dictionary, at: Transform3D, id: int) -> void:
 	transform = at
 	var town: Dictionary = World.spec.get("stairs", {})
 	dirty = town.get("dirty", false)
-	look = int(town.get("looks", {}).get(str(number / 8), posmod(hash(number), COMMON)))
+	look = int(town.get("looks", {}).get(str(number / 8), posmod(hash(number), COMMON) if World.style == "soviet" else CLEAN))
 	add_child(_leaf)
 	var side := -1.0 if flip else 1.0
 	_leaf.position = Vector3(-DOOR.x / 2 * side, 0, face)
@@ -269,7 +271,7 @@ func _make() -> void:
 	var side := -1.0 if flip else 1.0
 	for i in n:
 		var kind := "first%s" % (n == 2) if i == 0 else "last" if i == n - 1 else "before last" if i == n - 2 else "mid%d" % (i % 3)
-		var key := "%s %d %s %s %s %s %s" % [kind, look, flip, wings, level, ground if i == 0 else 0.0, levels > 5]
+		var key := "%s %d %s %s %s %s %s %s%s%s" % [kind, look, flip, wings, level, ground if i == 0 else 0.0, levels > 5, _side_open(i, 0), _side_open(i, 1), _back_flats()]      # which walls open for flats too
 		_lock.lock()
 		var mesh: Mesh = _meshes.get(key)
 		_lock.unlock()
@@ -347,13 +349,19 @@ func _make() -> void:
 
 # --- The flats ------------------------------------------------------------
 
-## Flats open in long panel houses that are not mirrored. Their doors are in the side walls of the landings.
+## Flats open in long panel houses and in houses by their outline. Their doors are in the side walls of the landings.
 func _flats() -> bool:
-	return not plan.is_empty() and not flip and float(plan["depth"]) > 9.5
+	if plan.is_empty():
+		return false
+	return plan.has("outline") or not flip and float(plan["depth"]) > 9.5
 
-## Back flats: in houses without a lift there are two doors in the back wall of a landing, small flats are behind it.
+## Does the side wall of the landing on floor i open into a flat: side 0 left, 1 right.
+func _side_open(i: int, side: int) -> bool:
+	return _flats() and not _flat_spec(i * 4 + side).is_empty()
+
+## Back flats: in long houses without a lift there are two doors in the back wall of a landing, small flats are behind it.
 func _back_flats() -> bool:
-	return _flats() and not _working() and levels <= 5 and BACK - 0.2 + float(plan["depth"]) - 0.35 > 4.5
+	return _flats() and plan.has("depth") and not _working() and levels <= 5 and BACK - 0.2 + float(plan["depth"]) - 0.35 > 4.5
 
 ## Openings in the back wall of the landings: [x0, x1, height, a sill], for the lift or for the doors of the back flats.
 func _back_openings() -> Array:
@@ -380,9 +388,20 @@ func _flat_spec(key: int) -> Dictionary:
 	var side := key % 4
 	var xl := X0 - wings.x
 	var xr := X1 + wings.y
-	var back := -float(plan["depth"]) + 0.35
 	if i >= _f.size() or (ground > 2.0 and i == 0):
 		return {}
+	if plan.has("outline"):
+		if side >= 2:
+			return {}
+		var r := _outline_rect(side == 1)
+		if r.size.x < 4.5:
+			return {}
+		var level_ := i - (1 if ground > 2.0 else 0)           # the windows of the facade count the floors above the shops
+		return {"x0": r.position.x, "x1": r.end.x, "front": FRONT, "back": r.position.y, "door_z": FLAT_Z, "door_at_x1": side == 0,
+			"front_bays": _edge_bays(true, 0.0, r.position.x, r.end.x, level_), "back_bays": _edge_bays(true, r.position.y - 0.35, r.position.x, r.end.x, level_),
+			"end_bays": _edge_bays(false, r.position.x - 0.35 if side == 0 else r.end.x + 0.35, r.position.y, r.end.y, level_),
+			"level": level_, "high": level - 0.2, "seed": hash([number, key]), "mirrored": flip}
+	var back := -float(plan["depth"]) + 0.35
 	if side >= 2:
 		if not _back_flats():
 			return {}
@@ -396,6 +415,50 @@ func _flat_spec(key: int) -> Dictionary:
 	return {"x0": x0, "x1": x1, "front": FRONT, "back": back, "door_z": FLAT_Z, "door_at_x1": not right,
 		"front_bays": plan["front"], "back_bays": plan["back"], "level": i, "seed": hash([number, key]), "mirrored": false}
 
+## The flat on one side of the landing in a house by its outline: the biggest rectangle in the outline from the wall
+## of the landing to the side, from the street wall into the house. In the axes of the staircase before mirroring.
+var _rects := {}
+func _outline_rect(right: bool) -> Rect2:
+	_lock.lock()
+	var known: Variant = _rects.get(right)
+	_lock.unlock()
+	if known != null:
+		return known
+	var inner: PackedVector2Array = plan["inner"]
+	var near := X1 + wings.y + 0.2 if right else X0 - wings.x - 0.2
+	var inside := func(x0: float, x1: float, z0: float) -> bool:      # slivers along the street wall do not count
+		var out := 0.0
+		for g: PackedVector2Array in Geometry2D.clip_polygons(PackedVector2Array([Vector2(x0, z0), Vector2(x1, z0), Vector2(x1, FRONT), Vector2(x0, FRONT)]), inner):
+			out += absf(House._area(g))
+		return out < 0.05
+	var best := Rect2()
+	for k in range(9, 25):
+		var wide := k * 0.5
+		var x0 := near if right else near - wide
+		var x1 := near + wide if right else near
+		for d in range(18, 29):
+			var z0 := FRONT - d * 0.5
+			if wide * d * 0.5 > best.get_area() and inside.call(x0, x1, z0):
+				best = Rect2(x0, z0, wide, FRONT - z0)
+	if best.has_area():
+		# Up to the walls: the windows are found on them.
+		while inside.call(best.position.x - (0.0 if right else 0.05), best.end.x + (0.05 if right else 0.0), best.position.y) and best.size.x < 13.0:
+			best = best.grow_individual(0.0 if right else 0.05, 0, 0.05 if right else 0.0, 0)
+		while inside.call(best.position.x, best.end.x, best.position.y - 0.05) and best.size.y < 15.0:
+			best = best.grow_individual(0, 0.05, 0, 0)
+	_lock.lock()
+	_rects[right] = best
+	_lock.unlock()
+	return best
+
+## Windows of the walls of the outline on the line z = at (along X) or x = at (along Z), between a and e along that line:
+## [kind, from, to, width, height, sill], the same as the facade draws them, see Flat.outline_window.
+func _edge_bays(along_x: bool, at: float, a: float, e: float, level_: int) -> Array:
+	return Flat.bays_on(plan["edges"], along_x, at, a, e, level_)
+
+## A mirror across x = 0: the staircase of a mirrored door is built in the axes before mirroring.
+const MIRROR := Transform3D(Basis(Vector3.LEFT, Vector3.UP, Vector3.BACK), Vector3.ZERO)
+
 ## A leaf of a flat door on every landing, hinged at the side nearer the street, with a solid body.
 func _flat_leaves(out: Array[Node]) -> void:
 	var b := MeshBuilder.new()
@@ -405,6 +468,8 @@ func _flat_leaves(out: Array[Node]) -> void:
 	r.seed = hash(number)
 	_flat_door(Transform3D(Basis.IDENTITY, Vector3(0.5, 0, 0)), r, false)
 	_b = keep
+	if flip:
+		b.mirror_x()
 	var mesh := b.build(_mats)
 	for i in _f.size():
 		for side in 4:
@@ -415,16 +480,56 @@ func _flat_leaves(out: Array[Node]) -> void:
 			var frame := Transform3D(Basis(Vector3.UP, place[1]), place[0] + Vector3.UP * _f[i])
 			var leaf := Node3D.new()
 			leaf.transform = frame * Transform3D(Basis.IDENTITY, Vector3(-0.5, 0, 0))
+			if flip:
+				leaf.transform = MIRROR * leaf.transform * MIRROR
 			leaf.set_meta("frame", leaf.transform)
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
 			mi.layers = LAYER
 			leaf.add_child(mi)
 			var body := StaticBody3D.new()
-			_box_shape(body, Vector3(0.5, 1.05, 0.02), Vector3(1.0, 2.1, 0.08))
+			_box_shape(body, Vector3(-0.5 if flip else 0.5, 1.05, 0.02), Vector3(1.0, 2.1, 0.08))
 			leaf.add_child(body)
 			_leaves_wait.append(leaf)        # not in `inside`: a closed door must be seen from the flat too
 			_flat_leaf[key] = leaf
+
+## The doors on a landing that do not open: [place, number] in the axes before mirroring. Their bells ring.
+func _closed_doors(i: int) -> Array:
+	var out := []
+	for side in 2:
+		if not _side_open(i, side):
+			out.append([_flat_place(side)[0], i * 8 + side])
+	if levels <= 5 and not _back_flats():
+		out.append([Vector3(-0.1, 0, BACK), i * 8 + 2])
+		out.append([Vector3(1.6, 0, BACK), i * 8 + 3])
+	elif levels > 5 and wings.x > 0.0:
+		out.append([Vector3(X0 - wings.x + 0.65, 0, BACK), i * 8 + 4])
+	return out
+
+## E at a door of a flat that does not open: its bell rings. True if there was such a door.
+static func ring_near(p: Vector3) -> bool:
+	for s in all:
+		if s.inside == null or not s.holds(p):
+			continue
+		var q := s.to_local(p)
+		if s.flip:
+			q.x = -q.x
+		for i in s._f.size():
+			if absf(q.y - s._f[i]) > 1.0:
+				continue
+			var open_near := INF                   # a door that opens and stands closer wins
+			for key: int in s._flat_leaf:
+				if key / 4 == i:
+					var o: Vector3 = s._flat_place(key % 4)[0]
+					open_near = minf(open_near, Vector2(q.x - o.x, q.z - o.z).length())
+			for d: Array in s._closed_doors(i):
+				var at: Vector3 = d[0]
+				var far := Vector2(q.x - at.x, q.z - at.z).length()
+				if far < 1.2 and far < open_near:
+					var bell := at + Vector3(0, s._f[i] + 1.4, 0)
+					Bell.ring(s, Vector3(-bell.x if s.flip else bell.x, bell.y, bell.z), s.number * 64 + int(d[1]))
+					return true
+	return false
 
 ## The flat door that the player can use from this place: [stairs, key], or [].
 static func flat_door_near(p: Vector3) -> Array:
@@ -432,6 +537,8 @@ static func flat_door_near(p: Vector3) -> Array:
 		if not s._flats() or not s.is_ready():
 			continue
 		var q := s.to_local(p)
+		if s.flip:
+			q.x = -q.x
 		for key: int in s._flat_leaf:
 			var at: Vector3 = s._flat_place(key % 4)[0]
 			if absf(q.y - s._f[key / 4]) < 1.0 and Vector2(q.x - at.x, q.z - at.z).length() < 1.3:
@@ -454,6 +561,8 @@ func _make_flat(key: int) -> void:
 	_lock.unlock()
 
 func _flat_doors(delta: float, p: Vector3) -> void:
+	if flip:
+		p.x = -p.x
 	for key: int in _flat_task.keys():
 		if WorkerThreadPool.is_task_completed(_flat_task[key]):
 			WorkerThreadPool.wait_for_task_completion(_flat_task[key])
@@ -480,7 +589,7 @@ func _flat_doors(delta: float, p: Vector3) -> void:
 			o = move_toward(o, goal, delta * 1.6)
 			_flat_open[key] = o
 			var leaf: Node3D = _flat_leaf[key]
-			leaf.transform = (leaf.get_meta("frame") as Transform3D) * Transform3D(Basis(Vector3.UP, smoothstep(0.0, 1.0, o) * 1.6), Vector3.ZERO)
+			leaf.transform = (leaf.get_meta("frame") as Transform3D) * Transform3D(Basis(Vector3.UP, smoothstep(0.0, 1.0, o) * (-1.6 if flip else 1.6)), Vector3.ZERO)
 
 ## The left lift of the landing takes people: the house is high and a shaft fits behind the wall.
 func _working() -> bool:
@@ -540,18 +649,18 @@ func _solids(out: Array[Node], side: float) -> void:
 			var cs := CollisionShape3D.new()
 			cs.shape = wedge
 			walls.add_child(cs)
-	if _flats():
-		# The doors of the flats in both side walls of every landing.
-		for x: float in [xl - 0.2, xr]:
-			put.call(walls, Vector3(x, 0, BACK), Vector3(x + 0.2, tall, FLAT_Z - 0.5))
-			put.call(walls, Vector3(x, 0, FLAT_Z + 0.5), Vector3(x + 0.2, tall, H))
-			if _f[0] > 0.0:
-				put.call(walls, Vector3(x, 0, FLAT_Z - 0.5), Vector3(x + 0.2, _f[0], FLAT_Z + 0.5))
-			for i in n:
-				put.call(walls, Vector3(x, _f[i] + 2.1, FLAT_Z - 0.5), Vector3(x + 0.2, _f[i + 1] if i < n - 1 else tall, FLAT_Z + 0.5))
-	else:
-		put.call(walls, Vector3(xl - 0.2, 0, BACK), Vector3(xl, tall, H))
-		put.call(walls, Vector3(xr, 0, BACK), Vector3(xr + 0.2, tall, H))
+	# The side walls of the landings: a doorway on every floor where a flat opens behind it.
+	for wall in 2:
+		var x := xl - 0.2 if wall == 0 else xr
+		if not range(n).any(func(i: int) -> bool: return _side_open(i, wall)):
+			put.call(walls, Vector3(x, 0, BACK), Vector3(x + 0.2, tall, H))
+			continue
+		put.call(walls, Vector3(x, 0, BACK), Vector3(x + 0.2, tall, FLAT_Z - 0.5))
+		put.call(walls, Vector3(x, 0, FLAT_Z + 0.5), Vector3(x + 0.2, tall, H))
+		if _f[0] > 0.0:
+			put.call(walls, Vector3(x, 0, FLAT_Z - 0.5), Vector3(x + 0.2, _f[0], FLAT_Z + 0.5))
+		for i in n:
+			put.call(walls, Vector3(x, _f[i] + (2.1 if _side_open(i, wall) else 0.0), FLAT_Z - 0.5), Vector3(x + 0.2, _f[i + 1] if i < n - 1 else tall, FLAT_Z + 0.5))
 	if wings.x > 0.0:
 		put.call(walls, Vector3(xl, 0, H), Vector3(X0 - cut, tall, H + 0.2))
 	if wings.y > 0.0:
@@ -727,7 +836,8 @@ func _flat_door(t: Transform3D, r: RandomNumberGenerator, mat := true) -> void:
 	put.call("metal", Vector3(0.3, 1.02, 0.11), Vector3(0.12, 0.02, 0.02), Color(1.8, 1.8, 1.8))
 	put.call("metal", Vector3(0.35, 1.25, 0.07), Vector3(0.05, 0.05, 0.02), Color(1.5, 1.5, 1.5))
 	put.call("metal", Vector3(0, 1.55, 0.066), Vector3(0.03, 0.03, 0.02), Color(1.8, 1.8, 1.8))
-	put.call("plain", Vector3(0.62, 1.4, 0.02), Vector3(0.05, 0.08, 0.03), Color(0.85, 0.85, 0.82))
+	if mat:                                    # the bell is on the wall; a leaf that moves goes without it
+		put.call("plain", Vector3(0.62, 1.4, 0.02), Vector3(0.05, 0.08, 0.03), Color(0.85, 0.85, 0.82))
 	if r.randf() < 0.6 and mat:
 		put.call("plain", Vector3(0, 0.012, 0.4), Vector3(0.7, 0.02, 0.42), [Color(0.12, 0.12, 0.13), Color(0.25, 0.17, 0.1), Color(0.14, 0.2, 0.14)][r.randi() % 3])
 
@@ -851,10 +961,12 @@ func _floor_mesh(i: int) -> ArrayMesh:
 	if i == 0 and o > 0.0:
 		_flight(X0, GAP.x, H + _low_run(), -o, H, 0.0)
 	_flat("whitewash", xl, xr, BACK, H, under, Vector3.DOWN, WHITE)
-	if _flats():
-		for q: Array in [[xl, Vector3.RIGHT], [xr, Vector3.LEFT]]:
-			var x: float = q[0]
-			var n: Vector3 = q[1]
+	for q: Array in [[xl, Vector3.RIGHT, 0], [xr, Vector3.LEFT, 1]]:
+		var x: float = q[0]
+		var n: Vector3 = q[1]
+		if not _side_open(i, q[2]):
+			_wall_z(x, n, BACK, H, 0, 0, under, under, base)
+		else:
 			_wall_z(x, n, BACK, FLAT_Z - 0.5, 0, 0, under, under, base)
 			_wall_z(x, n, FLAT_Z + 0.5, H, 0, 0, under, under, base)
 			_side(x, n, FLAT_Z - 0.5, FLAT_Z + 0.5, 2.1, 2.1, under, under, "whitewash", WHITE)
@@ -862,9 +974,6 @@ func _floor_mesh(i: int) -> ArrayMesh:
 			_q("whitewash", [Vector3(far, 0, FLAT_Z - 0.5), Vector3(x, 0, FLAT_Z - 0.5), Vector3(x, 2.1, FLAT_Z - 0.5), Vector3(far, 2.1, FLAT_Z - 0.5)], Vector3.BACK, WHITE)
 			_q("whitewash", [Vector3(far, 0, FLAT_Z + 0.5), Vector3(x, 0, FLAT_Z + 0.5), Vector3(x, 2.1, FLAT_Z + 0.5), Vector3(far, 2.1, FLAT_Z + 0.5)], Vector3.FORWARD, WHITE)
 			_q("whitewash", [Vector3(far, 2.1, FLAT_Z - 0.5), Vector3(x, 2.1, FLAT_Z - 0.5), Vector3(x, 2.1, FLAT_Z + 0.5), Vector3(far, 2.1, FLAT_Z + 0.5)], Vector3.DOWN, WHITE)
-	else:
-		_wall_z(xl, Vector3.RIGHT, BACK, H, 0, 0, under, under, base)
-		_wall_z(xr, Vector3.LEFT, BACK, H, 0, 0, under, under, base)
 	var at := xl
 	for gap: Array in _back_openings():
 		var a: float = gap[0]
@@ -882,7 +991,7 @@ func _floor_mesh(i: int) -> ArrayMesh:
 	_wall_x(BACK, Vector3.BACK, at, xr, 0, under, base)
 	_wall_x(H, Vector3.FORWARD, xl, X0, 0, under, base)
 	_wall_x(H, Vector3.FORWARD, X1, xr, 0, under, base)
-	_doors(xl, xr, r)
+	_doors(xl, xr, r, i)
 	_b.box("shine", Vector3(0.7, under - 0.03, -5.45), Vector3(0.24, 0.06, 0.24))
 	# Pipes in the corner, with a grey-white paint.
 	for k in 2:
@@ -956,15 +1065,15 @@ func _done() -> ArrayMesh:
 			d[5] = idx
 	return _b.build(_mats)
 
-## Flats, lifts and the box with the electric meters around a landing.
-func _doors(xl: float, xr: float, r: RandomNumberGenerator) -> void:
-	if not _flats():                      # else they open, _make adds them on every floor
-		_flat_door(Transform3D(Basis(Vector3.UP, PI / 2), Vector3(xl, 0, FLAT_Z)), r)
-		_flat_door(Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(xr, 0, FLAT_Z)), r)
-	else:                                 # only the mats stay on the floor
-		for q: Array in [[xl, PI / 2], [xr, -PI / 2]]:
+## Flats, lifts and the box with the electric meters around the landing of floor i.
+func _doors(xl: float, xr: float, r: RandomNumberGenerator, i: int) -> void:
+	for q: Array in [[xl, PI / 2, 0], [xr, -PI / 2, 1]]:
+		var t := Transform3D(Basis(Vector3.UP, q[1]), Vector3(q[0], 0, FLAT_Z))
+		if not _side_open(i, q[2]):
+			_flat_door(t, r)
+		else:                              # the door opens, _make adds it; the bell and the mat stay
+			_b.box("plain", t * Vector3(0.62, 1.4, 0.02), Vector3(0.05, 0.08, 0.03), Color(0.85, 0.85, 0.82), t.basis)
 			if r.randf() < 0.6:
-				var t := Transform3D(Basis(Vector3.UP, q[1]), Vector3(q[0], 0, FLAT_Z))
 				_b.box("plain", t * Vector3(0, 0.012, 0.4), Vector3(0.7, 0.02, 0.42), [Color(0.12, 0.12, 0.13), Color(0.25, 0.17, 0.1), Color(0.14, 0.2, 0.14)][r.randi() % 3], t.basis)
 	var red := Color(0.3, 0.05, 0.05)
 	if levels > 5:
@@ -980,6 +1089,7 @@ func _doors(xl: float, xr: float, r: RandomNumberGenerator) -> void:
 		_flat_door(Transform3D(Basis.IDENTITY, Vector3(1.6, 0, BACK)), r)
 	else:
 		for x: float in [-0.1, 1.6]:
+			_b.box("plain", Vector3(x + 0.62, 1.4, BACK + 0.02), Vector3(0.05, 0.08, 0.03), Color(0.85, 0.85, 0.82))
 			if r.randf() < 0.6:
 				_b.box("plain", Vector3(x, 0.012, BACK + 0.4), Vector3(0.7, 0.02, 0.42), [Color(0.12, 0.12, 0.13), Color(0.25, 0.17, 0.1), Color(0.14, 0.2, 0.14)][r.randi() % 3])
 	if wings.y > 0.0:
@@ -1109,6 +1219,7 @@ func _marks_mesh(i: int) -> ArrayMesh:
 		walls.append([Vector3(GAP.x, y, steps), Vector3.BACK, M - steps, 0.0, 1.2])
 		walls.append([Vector3(X1, y, M), Vector3.BACK, FRONT - M, 0.0, 1.4])
 	var base := 0.32 if LOOKS[look]["kind"] == 2 else 0.14
+	var wear := 1.0 if World.style == "soviet" else 0.2        # outside Russia the entrances are kept clean
 	for q: Array in walls:
 		var o: Vector3 = q[0]
 		var u: Vector3 = q[1]
@@ -1121,14 +1232,14 @@ func _marks_mesh(i: int) -> ArrayMesh:
 			var from := o + slope * r.randf_range(0.0, length - w) + Vector3.UP * r.randf_range(lo, maxf(lo, hi - h))
 			_mark(cell, from, slope, n, w, h, cell < 8 and r.randf() < 0.5, strength)
 		var steep := 0.18 if q[3] > 0.0 else 0.0         # the steps stand above the line of the slope
-		for k in _some(r, 0.9 * q[4]):
+		for k in _some(r, 0.9 * q[4] * wear):
 			place.call(r.randi() % 2, r.randf_range(0.8, 1.7), r.randf_range(0.35, 0.6), base + steep + 0.1, 1.45, r.randf_range(0.45, 1.0))
-		for k in _some(r, 0.7 * q[4]):
+		for k in _some(r, 0.7 * q[4] * wear):
 			place.call(2 + r.randi() % 2, r.randf_range(0.6, 1.2), r.randf_range(0.5, 0.9), base + steep, 1.7, r.randf_range(0.5, 0.95))
-		for k in _some(r, 0.8 * q[4]):
+		for k in _some(r, 0.8 * q[4] * wear):
 			var size := r.randf_range(0.12, 0.34)
 			place.call(4 + r.randi() % 3, size, size, base + steep, 1.4, 1.0)
-		for k in _some(r, 0.45 * q[4]):
+		for k in _some(r, 0.45 * q[4] * wear):
 			place.call(13, r.randf_range(0.7, 1.4), r.randf_range(0.6, 1.0), 0.6, 1.8, r.randf_range(0.5, 1.0))
 		if dirty:
 			# Names, love and the rest. The most of it is where people sit: by the windows and on the ground floor.
@@ -1140,7 +1251,7 @@ func _marks_mesh(i: int) -> ArrayMesh:
 			if r.randf() < 0.15:
 				var w := r.randf_range(0.12, 0.22)
 				_word(SCRATCHED + r.randi() % 4, o + slope * r.randf_range(0.0, length - w) + Vector3.UP * r.randf_range(1.05 + steep, 1.45), slope, Vector3.UP, n, w, 1.0)
-		elif length > 0.8 and r.randf() < (0.2 if i < 4 else 0.12):
+		elif length > 0.8 and r.randf() < (0.2 if i < 4 else 0.12) * wear:
 			var w := r.randf_range(0.5, 0.8)
 			place.call(8 + r.randi() % 5, w, w, 1.0 + steep, 2.0, r.randf_range(0.5, 0.9))
 		if length > 0.6 and q[3] == 0.0 and r.randf() < (0.5 if i == 0 else 0.1):
@@ -1159,7 +1270,7 @@ func _marks_mesh(i: int) -> ArrayMesh:
 					_mark(7, o if e[0] else o - e[1] * w, e[1], e[2], w, h, e[0], r.randf_range(0.8, 1.0), r.randf() < 0.5)
 	if dirty:
 		_dirt(i, xl, xr, up, m, r)
-	if not last and r.randf() < 0.22:          # water came through the ceiling
+	if not last and r.randf() < 0.22 * wear:   # water came through the ceiling
 		var under := (_m[i + 1] - _f[i] if i + 2 < _f.size() else up + TALL + THICK) - THICK
 		var w := r.randf_range(0.6, 1.0)
 		_mark(14, Vector3(X0, under - 0.7, FRONT), Vector3.FORWARD, Vector3.RIGHT, w, 0.7, false, 0.9)

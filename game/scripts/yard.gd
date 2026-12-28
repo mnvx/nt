@@ -532,6 +532,7 @@ const SKIES := [["morning", 216.0, 20.2], ["day", 214.1, 48.0], ["evening", 217.
 
 func set_time(i: int) -> void:
 	time_of_day = i
+	World.time = i
 	# Sun azimuth in the yard (0 is +Z), sun height, sun energy, color, sky energy, exposure, fog density, lamps.
 	var p: Array = [
 		[75.0, 20.2, 2.0, Color(1, 0.84, 0.68), 1.0, 1.0, 0.0012, false],
@@ -765,9 +766,19 @@ func use() -> void:
 		if not inner.is_empty():
 			inner[0].use(inner[1])
 			return
+		var home := Home.near(walker.global_position)
+		if home:
+			home.use()
+			return
+		if Stairs.ring_near(walker.global_position):
+			return
 		var flat := Stairs.flat_door_near(walker.global_position)
 		if not flat.is_empty():
 			flat[0].use_flat(flat[1])
+			return
+		var bell := Bell.near(walker.global_position)
+		if bell:
+			bell.press()
 			return
 		var door := Stairs.door_near(walker.global_position)
 		if door:

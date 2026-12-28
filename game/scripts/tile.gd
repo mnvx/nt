@@ -267,7 +267,26 @@ func _buildings() -> void:
 				var t: Transform3D = q[0]
 				doors.append(t)
 				_porch(body, t.translated_local(Vector3(-1.75, 0, 0)) if d["style"] == "series" else t, 7.5 if d["style"] == "series" else 3.0, 2.5 if d["style"] == "series" else 2.2)
-				_door(t, int(d["id"]) * 8 + i, q[1], d.get("level", 2.8), q[3], q[2], q[4], d["doors"][i].slice(4))
+				var st := _door(t, int(d["id"]) * 8 + i, q[1], d.get("level", 2.8), q[3], q[2], q[4], d["doors"][i].slice(4))
+				if d["style"] in ["tower", "public", "classic"] and not st.shut_for_good:
+					st.plan = House.outline_plan(d, t, st.flip)
+		var home := House.home_plan(d)
+		if home.is_empty():
+			for q: Array in d.get("porch_doors", []):      # a door that stays shut: a bell at it
+				var n := Vector3(q[2], 0, -q[3])
+				var bell := Bell.new()
+				bell.number = int(d["id"])
+				bell.transform = Transform3D(Basis(Vector3.UP.cross(n), Vector3.UP, n), Vector3(q[0], float(d["y"]), -q[1]))
+				parts.append(bell)
+		if not home.is_empty():
+			# A private house that opens: its door, and a gap in its solid walls there.
+			var q: Array = d["porch_doors"][0]
+			var n := Vector3(q[2], 0, -q[3])
+			var door := Transform3D(Basis(Vector3.UP.cross(n), Vector3.UP, n), Vector3(q[0], float(d["y"]) + 0.4, -q[1]))
+			var h := Home.new()
+			h.setup(_mats, door, home, int(d["id"]))
+			parts.append(h)
+			doors.append(door)
 		for q: Array in d.get("porches", []):
 			# The steps of House._school_porch: a slab with a ramp under the steps.
 			var a := Vector3(q[0], d["y"], -q[1])

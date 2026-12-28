@@ -74,9 +74,22 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 	for a in OS.get_cmdline_user_args():
+		if a == "--bells":
+			await _bells(yard)
+			get_tree().quit()
+			return
+		if a.begins_with("--home="):
+			var q := a.get_slice("=", 1).split(",")
+			await _home(yard, Vector2(float(q[0]), float(q[1])))
+			get_tree().quit()
+			return
 		if a.begins_with("--flat"):
 			var q := a.get_slice("=", 1).split(",") if a.contains("=") else PackedStringArray()
-			await _flat(yard, int(q[0]) if q.size() > 0 else ENTRANCES.keys().find("c9"), int(q[1]) if q.size() > 1 else 0)
+			if q.size() > 2:                  # --flat=<east>,<north>,<side>: the entrance nearest to this place
+				ENTRANCES["here"] = [float(q[0]), float(q[1])]
+				await _flat(yard, ENTRANCES.keys().find("here"), int(q[2]))
+			else:
+				await _flat(yard, int(q[0]) if q.size() > 0 else ENTRANCES.keys().find("c9"), int(q[1]) if q.size() > 1 else 0)
 			get_tree().quit()
 			return
 		if a.begins_with("--lift"):
@@ -511,7 +524,7 @@ func _shop(yard: Yard) -> void:
 	print("shop doors after leaving: %.2f" % s.open)
 
 ## Places near entrances, [east, north]: 33 k1, 22 k4, 22 k1, 15 k1, 35, a tower, 38 k1, 42, a house with 5 floors, rare shapes.
-const ENTRANCES := {"home": [-6, 9], "h224": [26, -236], "h221": [177, -240], "h15": [1019, 375], "vl35": [-57, -46], "tower": [265, -332], "vl38": [-231, -293], "vl42": [-225, -449],
+var ENTRANCES := {"home": [-6, 9], "h224": [26, -236], "h221": [177, -240], "h15": [1019, 375], "vl35": [-57, -46], "tower": [265, -332], "vl38": [-231, -293], "vl42": [-225, -449],
 	"five": [-572, -1830], "mirror": [-4004, -1001], "left": [-3807, -831], "right": [-2681, -2185], "mirror_right": [-4008, -1683],
 	"c52": [185, 185], "c49": [-343, 181], "c36": [-86, 160], "c9": [185, 363]}         # the last ones are in Chekhov: 52, 49, 4 floors, 9 floors
 
@@ -604,22 +617,113 @@ func _stairs(yard: Yard, number: int) -> void:
 		await get_tree().physics_frame
 	print("stairs %s out: %s at z %.1f, y %.2f, door after leaving %.2f, visible %s" % [name, "OK" if ok else "ERROR", p.z, p.y, s.open, s.inside.visible])
 
+## All ten bells are made, and E at a door of a flat that does not open rings: in Chekhov 9 floors, the door in the back wall.
+func _bells(yard: Yard) -> void:
+	var lengths := []
+	for k in Bell.KINDS:
+		var snd := Bell.sound(k)
+		lengths.append("%.1f" % snd.get_length())
+	print("bells: ", ", ".join(lengths), " s")
+	var s := _entrance(yard, "c9")
+	var w := yard.walker
+	w.global_position = s.to_global(Vector3(0, 0.1, 2.0))       # the staircase is made only for a player close by
+	while not s.is_ready():
+		await get_tree().physics_frame
+	var doors := s._closed_doors(0)
+	print("bells: closed doors on the first landing ", doors.size())
+	if doors.is_empty():
+		return
+	var at: Vector3 = doors[0][0]
+	w.global_position = s.to_global(Vector3(at.x, 0.7, at.z + (0.6 if at.z < -6.0 else 0.0)) + (Vector3(0.6, 0, 0) if at.z > -6.0 and at.x < 0.0 else Vector3(-0.6, 0, 0) if at.z > -6.0 else Vector3.ZERO))
+	for i in 30:
+		await get_tree().physics_frame
+	var before := s.get_children().filter(func(n: Node) -> bool: return n is AudioStreamPlayer3D).size()
+	yard.use()
+	var after := s.get_children().filter(func(n: Node) -> bool: return n is AudioStreamPlayer3D).size()
+	print("bells: E at a shut door rings: %s" % ("OK" if after > before else "ERROR"))
+
+## The private house nearest to this place: opens its door, walks into every room of it and out again. --home=<east>,<north>
+func _home(yard: Yard, at: Vector2) -> void:
+	yard.world.load_now(Vector3(at.x, 0, -at.y))
+	var h: Home = null
+	for x in Home.all:
+		if h == null or Vector2(x.global_position.x - at.x, x.global_position.z + at.y).length() < Vector2(h.global_position.x - at.x, h.global_position.z + at.y).length():
+			h = x
+	if h == null:
+		print("home: no house that opens near ", at)
+		return
+	var spec: Dictionary = h.plan["spec"]
+	print("home %d: %s, %.1f x %.1f m" % [h.number, "small" if spec.get("small", false) else "big", float(spec["x1"]) - float(spec["x0"]), absf(float(spec["front"]) - float(spec["back"]))])
+	var w := yard.walker
+	w.global_position = h.to_global(Vector3(0, 0.3, 2.2))
+	w.velocity = Vector3.ZERO
+	var go := func(p: Vector3) -> bool:              # a point in the axes of the door
+		var to := h.to_global(p)
+		var t := 0.0
+		_key(KEY_W, true)
+		while t < 10.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var d := to - w.global_position
+			d.y = 0.0
+			if d.length() < 0.2:
+				_key(KEY_W, false)
+				return true
+			w.rotation.y = atan2(-d.x, -d.z)
+		_key(KEY_W, false)
+		print("home %d: stopped at %s on the way to %s" % [h.number, h.to_local(w.global_position), p])
+		return false
+	await go.call(Vector3(0, 0, 1.0))
+	yard.use()
+	for i in 120:
+		await get_tree().physics_frame
+	print("home %d door: open %.2f, rooms made %s" % [h.number, h.open, h._flat != null])
+	if h._flat == null:
+		return
+	var f := h._flat
+	var into := func(p: Vector3) -> Vector3: return h.to_local(f.to_global(p))       # from the axes of the rooms
+	var hall: Array = f.rooms.filter(func(r: Array) -> bool: return r[6] == "hall")[0]
+	var hall_mid := Vector3((hall[0] + hall[1]) / 2, 0, (hall[2] + hall[3]) / 2)
+	var reached := 0
+	await go.call(Vector3(0, 0, -0.8))
+	for di in f.ways.size():
+		var d: Vector3 = f.ways[di][0]
+		var through: Vector3 = f.ways[di][2]
+		var before: Vector3 = d - through * 0.5
+		var after: Vector3 = d + through * 0.7
+		var ok: bool = await go.call(into.call(Vector3(before.x if absf(through.x) < 0.5 else hall_mid.x, 0, hall_mid.z if absf(through.x) < 0.5 else before.z)))
+		ok = ok and await go.call(into.call(before))
+		if not f._leaves[di][4]:
+			var g := f.to_global(after) - f.to_global(before)
+			w.rotation.y = atan2(-g.x, -g.z)
+			yard.use()
+			for i in 80:
+				await get_tree().physics_frame
+		ok = ok and await go.call(into.call(after))
+		if ok:
+			reached += 1
+		await go.call(into.call(before))
+	print("home %d rooms reached: %d of %d, %s, theme %s" % [h.number, reached, f.ways.size(), "OK" if reached == f.ways.size() else "ERROR", f.theme])
+	var out: bool = await go.call(into.call(hall_mid)) and await go.call(Vector3(0, 0, -0.8)) and await go.call(Vector3(0, 0, 2.0))
+	print("home %d out: %s" % [h.number, "OK" if out else "ERROR"])
+
 ## Goes into the entrance, opens a flat of the first landing (side: 0 left, 1 right, 2 and 3 in the back wall),
 ## walks into every room and out again. --flat=<entrance>,<side>
 func _flat(yard: Yard, number: int, side: int) -> void:
 	var name: String = ENTRANCES.keys()[number]
 	var w := yard.walker
 	var s := _entrance(yard, name)
-	print("flat %s: plan %s, depth %.1f, flats %s" % [name, not s.plan.is_empty(), s.plan.get("depth", 0.0), s._flats()])
-	if s._flats():
+	print("flat %s: plan %s, depth %.1f, flats %s, floors %d, ground %.1f, flip %s" % [name, not s.plan.is_empty(), s.plan.get("depth", 0.0), s._flats(), s.levels, s.ground, s.flip])
+	if s._flats() and s.plan.has("depth"):
 		print("flat %s: section %.1f .. %.1f, wings %s, front %s, back %s" % [name, s.plan["x0"], s.plan["x1"], s.wings, s.plan["front"], s.plan["back"]])
 	if not s._flats():
 		return
 	w.global_position = s.to_global(Vector3(0, 0.1, 2.0))
 	w.velocity = Vector3.ZERO
 	var fails := []
+	var sgn := -1.0 if s.flip else 1.0              # the flats work in the axes before mirroring
 	var go := func(x: float, z: float) -> bool:
-		var to := s.to_global(Vector3(x, 0, z))
+		var to := s.to_global(Vector3(x * sgn, 0, z))
 		var t := 0.0
 		_key(KEY_W, true)
 		while t < 10.0:
@@ -633,6 +737,7 @@ func _flat(yard: Yard, number: int, side: int) -> void:
 			w.rotation.y = atan2(-d.x, -d.z)
 		_key(KEY_W, false)
 		var at := s.to_local(w.global_position)
+		at.x *= sgn
 		fails.append([x, z])
 		print("flat %s: stopped at (%.2f, %.2f, %.2f) on the way to (%.2f, %.2f)" % [name, at.x, at.y, at.z, x, z])
 		return false
@@ -646,6 +751,28 @@ func _flat(yard: Yard, number: int, side: int) -> void:
 	await settle.call(1.5)
 	for q: Array in [[0.0, -1.0], [0.0, -3.0], [0.0, -4.9]]:
 		await go.call(q[0], q[1])
+	var level := 0                                  # the first floor with this flat, up the stairs to it
+	while level < s._f.size() and s._flat_spec(level * 4 + side).is_empty():
+		level += 1
+	if level >= s._f.size():
+		# Without a flat the wall of the landing must stay whole on this side.
+		var place0 := s._flat_place(side)
+		var at0: Vector3 = place0[0]
+		await go.call(at0.x + (place0[2] as Vector3).x * 0.6, at0.z)
+		await go.call(at0.x - (place0[2] as Vector3).x * 1.0, at0.z)
+		var stop := s.to_local(w.global_position)
+		stop.x *= sgn
+		print("flat %s: the wall without a flat holds: %s at x %.2f" % [name, "OK" if absf(stop.x - at0.x) < absf(at0.x) and (stop.x - at0.x) * (place0[2] as Vector3).x > 0.0 else "ERROR", stop.x])
+		var o: PackedVector2Array = s.plan.get("outline", PackedVector2Array())
+		var box := Rect2(o[0], Vector2.ZERO) if not o.is_empty() else Rect2()
+		for v in o:
+			box = box.expand(v)
+		print("flat %s: no flat on the side %d, flip %s, outline %s, inner points %d, landing %.1f .. %.1f" % [name, side, s.flip, box, (s.plan.get("inner", PackedVector2Array()) as PackedVector2Array).size(), Stairs.X0 - s.wings.x, Stairs.X1 + s.wings.y])
+		return
+	for i in level:
+		for q: Array in [[0.3, s._start(i) - 0.7], [1.44, s._start(i) - 0.6], [1.44, -1.05], [0.0, -1.05], [0.0, -4.9]]:
+			await go.call(q[0], q[1])
+	var key := level * 4 + side
 	var place := s._flat_place(side)
 	var at: Vector3 = place[0]
 	var out_dir: Vector3 = place[2]
@@ -653,10 +780,10 @@ func _flat(yard: Yard, number: int, side: int) -> void:
 	var shut := s.to_local(w.global_position)
 	yard.use()
 	await settle.call(2.5)
-	print("flat %s door %d: open %.2f, made %s" % [name, side, s._flat_open.get(side, 0.0), s._flat_made.has(side)])
-	if not s._flat_made.has(side):
+	print("flat %s door %d on the floor %d: open %.2f, made %s, flip %s" % [name, side, level, s._flat_open.get(key, 0.0), s._flat_made.has(key), s.flip])
+	if not s._flat_made.has(key):
 		return
-	var f: Flat = s._flat_made[side]
+	var f: Flat = s._flat_made[key]
 	print("flat %s rooms: %s" % [name, ", ".join(f.rooms.map(func(r: Array) -> String: return "%s %.1fx%.1f" % [r[6], r[1] - r[0], absf(r[3] - r[2])]))])
 	var entry := Vector2(at.x - out_dir.x * 0.8, at.z - out_dir.z * 0.8)
 	await go.call(entry.x, entry.y)
@@ -667,10 +794,7 @@ func _flat(yard: Yard, number: int, side: int) -> void:
 	for di in f.doors.size():
 		var d: Vector3 = f.doors[di]
 		# Every doorway is in a wall of the hall: stand in the hall before it, then go through to the other side.
-		var along_x := false
-		for r: Array in f.rooms:
-			if r[6] != "hall" and absf(d.x - r[0]) < 0.06 or r[6] != "hall" and absf(d.x - r[1]) < 0.06:
-				along_x = true
+		var along_x: bool = absf((f.ways[di][1] as Vector3).z) > 0.5          # the doorway is in a wall across X
 		var before := Vector2(d.x, d.z)
 		var after := Vector2(d.x, d.z)
 		if along_x:                                     # a doorway in a wall across X
@@ -692,13 +816,13 @@ func _flat(yard: Yard, number: int, side: int) -> void:
 				print("flat %s: E did not open the door %d, the nearest is %s, the walker at %s" % [name, di, near[1] if not near.is_empty() else -1, s.to_local(w.global_position)])
 		ok = ok and await go.call(after.x, after.y)
 		var p := s.to_local(w.global_position)
-		if ok and absf(p.y - s._f[0]) < 0.15:
+		if ok and absf(p.y - s._f[level]) < 0.15:
 			reached += 1
 		await go.call(before.x, before.y)
 	print("flat %s rooms reached: %d of %d, %s" % [name, reached, f.doors.size(), "OK" if reached == f.doors.size() else "ERROR"])
 	var out: bool = await go.call(entry.x, entry.y) and await go.call(at.x + out_dir.x * 0.8, at.z + out_dir.z * 0.8) and await go.call(0.7, -4.9) and await go.call(0.0, -3.0)
 	await settle.call(4.0)
-	print("flat %s out: %s, door after leaving %.2f, the closed door held at %.2f, %.2f" % [name, "OK" if out else "ERROR", s._flat_open.get(side, 0.0), shut.x, shut.z])
+	print("flat %s out: %s, door after leaving %.2f, the closed door held at %.2f, %.2f" % [name, "OK" if out else "ERROR", s._flat_open.get(key, 0.0), shut.x, shut.z])
 
 ## Goes into the entrance, calls the lift, rides it to the last floor, goes out there, comes back and rides down.
 func _lift(yard: Yard, number: int) -> void:

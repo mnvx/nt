@@ -92,6 +92,115 @@ static func flat_plan(kit_name: String, length: float, depth: float, sections: i
 		x -= bay[1] * k
 	return {"depth": depth, "x0": x0 + s * step - shift, "x1": x0 + (s + 1) * step - shift, "front": front, "back": back}
 
+# --- Private houses that open ------------------------------------------------
+
+static var _homes := {}
+static var _homes_lock := Mutex.new()
+
+## What is behind the door of a private house: {"frame": the axes of its rooms in the tile, "spec": for Flat.setup without the seed},
+## or {} if it is not a private house or too small. A big house gets a hall from the door, a small one a hall, a bathroom and a room.
+static func home_plan(d: Dictionary) -> Dictionary:
+	if d["style"] != "cottage" or d.get("porch_doors", []).is_empty() or d["rings"].size() > 1:
+		return {}
+	var id := int(d["id"])
+	_homes_lock.lock()
+	var known: Variant = _homes.get(id)
+	_homes_lock.unlock()
+	if known != null:
+		return known
+	var q: Array = d["porch_doors"][0]
+	var n := Vector3(q[2], 0, -q[3])
+	var door := Transform3D(Basis(Vector3.UP.cross(n), Vector3.UP, n), Vector3(q[0], float(d["y"]) + 0.4, -q[1]))
+	var high := (2.7 if d.has("pitch") else 2.8) - 0.2
+	var out := {}
+	# A big house: the axes turn so that the wall with the door is at x = 0 and looks to +X.
+	var big := door * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3.ZERO)
+	var walls := _home_walls(d, big)
+	var inner := _inner_of(walls[0], 0.2)
+	var r := _grow(inner, Rect2(-4.2, -1.7, 4.0, 3.4), [0, 2, 3])
+	if r.size.y >= 6.8 and r.size.x >= 5.0:
+		out = {"frame": big, "spec": {"x0": r.position.x, "x1": -0.2, "front": r.end.y, "back": r.position.y, "door_z": 0.0, "door_at_x1": true,
+			"front_bays": Flat.bays_on(walls[1], true, r.end.y + 0.2, r.position.x, -0.2, 0), "back_bays": Flat.bays_on(walls[1], true, r.position.y - 0.2, r.position.x, -0.2, 0),
+			"end_bays": Flat.bays_on(walls[1], false, r.position.x - 0.2, r.position.y, r.end.y, 0), "level": 0, "high": high, "mirrored": false}}
+	else:
+		# A small house in the axes of the door: the door wall at z = 0, the house behind it.
+		walls = _home_walls(d, door)
+		inner = _inner_of(walls[0], 0.2)
+		r = _grow(inner, Rect2(-0.8, -4.7, 1.6, 4.5), [0, 1, 2])
+		if r.size.x >= 2.4 and r.size.y >= 4.5 and r.position.x <= -0.7 and r.end.x >= 0.7:
+			out = {"frame": door, "spec": {"small": true, "x0": r.position.x, "x1": r.end.x, "front": -0.2, "back": r.position.y, "door_x": 0.0,
+				"back_bays": Flat.bays_on(walls[1], true, r.position.y - 0.2, r.position.x, r.end.x, 0), "level": 0, "high": high, "mirrored": false}}
+	_homes_lock.lock()
+	_homes[id] = out
+	_homes_lock.unlock()
+	return out
+
+## The outline of a house in the given axes, and its walls for Flat.bays_on.
+static func _home_walls(d: Dictionary, axes: Transform3D) -> Array:
+	var back := axes.affine_inverse()
+	var pts := PackedVector2Array()
+	for c: Array in d["rings"][0]:
+		var p := back * Vector3(c[0], axes.origin.y, -c[1])
+		pts.append(Vector2(p.x, p.z))
+	var walls := []
+	for i in pts.size():
+		walls.append([pts[i], pts[(i + 1) % pts.size()], "cottage", 3.2, false])
+	return [pts, walls]
+
+## The outline moved inside by `by`, the inner faces of the walls.
+static func _inner_of(pts: PackedVector2Array, by: float) -> PackedVector2Array:
+	var inner := PackedVector2Array()
+	for g: PackedVector2Array in Geometry2D.offset_polygon(pts, -by, Geometry2D.JOIN_MITER):
+		if absf(_area(g)) > absf(_area(inner)) and absf(_area(g)) < absf(_area(pts)):
+			inner = g
+	return inner
+
+static func _inside(inner: PackedVector2Array, r: Rect2) -> bool:
+	var out := 0.0
+	for g: PackedVector2Array in Geometry2D.clip_polygons(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]), inner):
+		out += absf(_area(g))
+	return out < 0.05
+
+## The rectangle grows by 0.25 m to the sides that are given (0 -X, 1 +X, 2 -Z, 3 +Z) while it stays in the outline.
+static func _grow(inner: PackedVector2Array, r: Rect2, sides: Array) -> Rect2:
+	if inner.is_empty() or not _inside(inner, r):
+		return Rect2()
+	var moved := true
+	while moved:
+		moved = false
+		for k: int in sides:
+			var g := r.grow_individual(0.25 if k == 0 else 0.0, 0.25 if k == 2 else 0.0, 0.25 if k == 1 else 0.0, 0.25 if k == 3 else 0.0)
+			if g.size.x <= 14.0 and g.size.y <= 14.0 and _inside(inner, g):
+				r = g
+				moved = true
+	return r
+
+## What the flats behind a door of a house by its outline need, in the axes of the door (mirrored like its staircase):
+## the outline, the same 0.35 m inside (the inner faces of the walls), and its walls [from, to, style, bay width, blind].
+static func outline_plan(d: Dictionary, t: Transform3D, mirrored: bool) -> Dictionary:
+	var back := t.affine_inverse()
+	var pts := PackedVector2Array()
+	for c: Array in d["rings"][0]:
+		var q := back * Vector3(c[0], t.origin.y, -c[1])
+		pts.append(Vector2(-q.x if mirrored else q.x, q.z))
+	var style: String = d["style"]
+	var bay: float = {"public": 3.0, "classic": 3.3}.get(style, 3.2)
+	var blind: Array = d.get("blind", [[]])[0]
+	var walls := []
+	for i in pts.size():
+		walls.append([pts[i], pts[(i + 1) % pts.size()], style, bay, i < blind.size() and blind[i] == 1])
+	var inner := PackedVector2Array()
+	for g: PackedVector2Array in Geometry2D.offset_polygon(pts, -0.35, Geometry2D.JOIN_MITER):
+		if absf(_area(g)) > absf(_area(inner)) and absf(_area(g)) < absf(_area(pts)):
+			inner = g
+	return {"outline": pts, "inner": inner, "edges": walls}
+
+static func _area(p: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in p.size():
+		a += p[i].cross(p[(i + 1) % p.size()])
+	return a / 2
+
 ## The doors of a long house in its own axes. See the axes of a door in stairs.gd.
 static func long_door(section: int, length: float, depth: float, sections: int) -> Transform3D:
 	return Transform3D(Basis.IDENTITY, Vector3(entrance_x(section, length, sections) - 0.7, 0.49, depth / 2))
@@ -526,10 +635,14 @@ func _outline(d: Dictionary) -> void:
 			_look_door("tower", Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
 		else:
 			_modern_door(Vector3(q[0], y0, -q[1]), Vector3(q[2], 0, -q[3]))
+	var opens := not home_plan(d).is_empty()     # a private house that one can go into: a real opening for its door
 	for q: Array in d.get("porch_doors", []):
 		var at := Vector3(q[0], y0 + plinth, -q[1])
-		_closed.append([at, Vector3(q[2], 0, -q[3])])
-		_porch_door(at, Vector3(q[2], 0, -q[3]), plinth, style == "cottage" or style == "small", int(d["id"]))
+		if opens:
+			_holes.append([at, Vector3(q[2], 0, -q[3])])
+		else:
+			_closed.append([at, Vector3(q[2], 0, -q[3])])
+		_porch_door(at, Vector3(q[2], 0, -q[3]), plinth, style == "cottage" or style == "small", int(d["id"]), opens)
 	for ring: Array in d["rings"]:
 		for i in ring.size():
 			var a := Vector3(ring[i][0], 0, -ring[i][1])
@@ -1644,13 +1757,20 @@ func _modern_door(p: Vector3, n: Vector3) -> void:
 
 ## A door that does not open yet: a private house gets wood, steps up to the floor and a small roof over them,
 ## a shop or a school gets glass. p: the middle of the threshold at the floor of the house.
-func _porch_door(p: Vector3, n: Vector3, rise: float, private: bool, id: int) -> void:
+func _porch_door(p: Vector3, n: Vector3, rise: float, private: bool, id: int, opens := false) -> void:
 	var u := Vector3.UP.cross(n)
 	var w := 1.0 if private else 1.8
 	var h := 2.1 if private else 2.4
 	var wood: Color = [Color(0.36, 0.22, 0.14), Color(0.5, 0.33, 0.2), Color(0.24, 0.17, 0.13), Color(0.85, 0.85, 0.82), Color(0.3, 0.36, 0.3)][id % 5]
-	_face("joint", p, n, -w / 2 - 0.08, 0, w / 2 + 0.08, h + 0.08, 0.01)
-	if private:
+	if opens:                                     # the leaf is a node of its own, Home moves it; here only the frame
+		for x: float in [-1.0, 1.0]:
+			_slab("joint", p + u * x * (w / 2 + 0.04) + Vector3.UP * (h + 0.08) / 2 + n * 0.02, n, Vector3(0.08, h + 0.08, 0.06))
+		_slab("joint", p + Vector3.UP * (h + 0.04) + n * 0.02, n, Vector3(w + 0.16, 0.08, 0.06))
+	else:
+		_face("joint", p, n, -w / 2 - 0.08, 0, w / 2 + 0.08, h + 0.08, 0.01)
+	if opens:
+		pass
+	elif private:
 		_face("granite", p, n, -w / 2, 0, w / 2, h, 0.03, wood)
 		_face("granite", p, n, -w / 2 + 0.12, 0.25, w / 2 - 0.12, 0.95, 0.045, wood * 0.85)
 		_face("granite", p, n, -w / 2 + 0.12, 1.1, w / 2 - 0.12, h - 0.15, 0.045, wood * 0.85)

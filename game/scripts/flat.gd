@@ -38,11 +38,59 @@ static func window_of(kind: String, level: int) -> Array:
 			return [1.3, 1.45, 0.85]
 	return []
 
+## A window of a house by its outline as House._outline_bay draws it: [width, height, sill, kind], width 0 for none.
+## k: the bay on its wall of `count`, level: the floor above the ground floor of shops, if there is one.
+static func outline_window(style: String, k: int, count: int, level: int) -> Array:
+	match style:
+		"tower":
+			if count >= 3 and k % 4 == 1:
+				return [1.4, 1.45, 0.85, "l"]
+			return [1.9 if k % 3 == 0 else 1.4, 1.45, 0.85, "w"]
+		"public":
+			return [2.1, 1.8, 0.85, "w"]
+		"classic":
+			return [1.25, 2.0 if level < 2 else 1.75, 0.95, "w"]
+		"cottage":
+			return [1.2, 1.3, 0.85, "w"]
+	return [0.0, 0.0, 0.0, ""]
+
+## Windows of walls [from, to, style, bay width, blind] that lie on the line z = at (along X) or x = at (along Z),
+## between a and e along that line: [kind, from, to, width, height, sill], the same as the facade draws them.
+static func bays_on(walls: Array, along_x: bool, at: float, a: float, e: float, level: int) -> Array:
+	var out := []
+	for ed: Array in walls:
+		var p0: Vector2 = ed[0]
+		var p1: Vector2 = ed[1]
+		var u := p1 - p0
+		var length := u.length()
+		if length < 1.0 or ed[4]:
+			continue
+		u /= length
+		if along_x and (absf(u.y) > 0.1 or absf(p0.y - at) > 0.3) or not along_x and (absf(u.x) > 0.1 or absf(p0.x - at) > 0.3):
+			continue
+		var count := maxi(1, roundi(length / float(ed[3])))
+		var w := length / count
+		for k in count:
+			var q0 := p0 + u * w * k
+			var q1 := p0 + u * w * (k + 1)
+			var lo := minf(q0.x, q1.x) if along_x else minf(q0.y, q1.y)
+			var hi := maxf(q0.x, q1.x) if along_x else maxf(q0.y, q1.y)
+			var win := outline_window(ed[2], k, count, level)
+			if hi > a and lo < e and win[0] > 0.0 and w >= (1.9 if ed[2] == "classic" else 2.2):      # narrower bays are blank, as on the facade
+				out.append([win[3], lo, hi, win[0], win[1], win[2]])
+	return out
+
 var _b := MeshBuilder.new()
 var _body := StaticBody3D.new()
 var _side := 1.0
 var _rng := RandomNumberGenerator.new()
 var _lamps: Array[Vector3] = []
+var _high := HIGH                      # the ceiling of this flat: a floor of the house less its slab
+var _sunny: Array[Vector3] = []        # inside every window, where the light of the day comes in
+var _lights: Array = []                # [OmniLight3D, a room without windows]
+var _day_lights: Array[OmniLight3D] = []
+var _probe: ReflectionProbe
+var _time := -1
 var _walls := {}                       # material name -> ShaderMaterial of the walls of one room
 var _care := 0.0                       # how the people live: 0 everything new, 1 nothing was done for 40 years
 var _russian := true
@@ -60,6 +108,7 @@ var theme := ""
 func setup(mats: Dictionary, spec: Dictionary) -> void:
 	_side = -1.0 if spec["mirrored"] else 1.0
 	_rng.seed = spec["seed"]
+	_high = spec.get("high", HIGH)
 	var x0: float = spec["x0"]
 	var x1: float = spec["x1"]
 	var fz: float = spec["front"]
@@ -96,12 +145,12 @@ func setup(mats: Dictionary, spec: Dictionary) -> void:
 					elif absf(d[2] - za) < 0.01:
 						a = d[3]
 			_q("plain", Vector3(xs[i], FLOOR, e), Vector3(xs[i + 1], FLOOR, e), Vector3(xs[i + 1], FLOOR, a), Vector3(xs[i], FLOOR, a), r[5])
-		_lamps.append(Vector3((r[0] + r[1]) / 2, HIGH - 0.3, (r[2] + r[3]) / 2))
-		_b.box("shine", Vector3((r[0] + r[1]) / 2, HIGH - 0.06, (r[2] + r[3]) / 2), Vector3(0.3, 0.06, 0.3))
-	_q("plain", Vector3(x0, HIGH, minf(fz, bz)), Vector3(x1, HIGH, minf(fz, bz)), Vector3(x1, HIGH, maxf(fz, bz)), Vector3(x0, HIGH, maxf(fz, bz)), Color(0.93, 0.93, 0.92))
+		_lamps.append(Vector3((r[0] + r[1]) / 2, _high - 0.3, (r[2] + r[3]) / 2) + Vector3.UP * (1.0 if r[6] in ["hall", "bath"] else 0.0))
+		_b.box("shine", Vector3((r[0] + r[1]) / 2, _high - 0.06, (r[2] + r[3]) / 2), Vector3(0.3, 0.06, 0.3))
+	_q("plain", Vector3(x0, _high, minf(fz, bz)), Vector3(x1, _high, minf(fz, bz)), Vector3(x1, _high, maxf(fz, bz)), Vector3(x0, _high, maxf(fz, bz)), Color(0.93, 0.93, 0.92))
 	_furnish(spec)
 	_box(Vector3((x0 + x1) / 2, -0.1, (fz + bz) / 2), Vector3(x1 - x0, 0.2, absf(fz - bz)))
-	_box(Vector3((x0 + x1) / 2, HIGH + 0.1, (fz + bz) / 2), Vector3(x1 - x0, 0.2, absf(fz - bz)))
+	_box(Vector3((x0 + x1) / 2, _high + 0.1, (fz + bz) / 2), Vector3(x1 - x0, 0.2, absf(fz - bz)))
 	var mesh := MeshInstance3D.new()
 	if spec["mirrored"]:
 		_b.mirror_x()
@@ -116,7 +165,10 @@ func setup(mats: Dictionary, spec: Dictionary) -> void:
 	_inner_doors(mats)
 	for p in _lamps:
 		var l := OmniLight3D.new()
+		var dark := p.y > _high                 # a hall or a bathroom: the lamp burns also by day
+		p.y = _high - 0.3
 		l.position = _v(p)
+		_lights.append([l, dark])
 		l.omni_range = 4.5
 		l.light_energy = 0.55
 		l.light_color = Color(1, 0.9, 0.75)
@@ -125,9 +177,21 @@ func setup(mats: Dictionary, spec: Dictionary) -> void:
 		l.distance_fade_begin = 14.0
 		l.distance_fade_length = 4.0
 		add_child(l)
+	_sunny.sort_custom(func(a: Vector3, c: Vector3) -> bool: return a.x < c.x)
+	for i in mini(_sunny.size(), 8):
+		var w := OmniLight3D.new()
+		w.position = _v(_sunny[i * _sunny.size() / mini(_sunny.size(), 8)])
+		w.omni_range = 4.0
+		w.light_cull_mask = Stairs.LAYER
+		w.distance_fade_enabled = true
+		w.distance_fade_begin = 14.0
+		w.distance_fade_length = 4.0
+		add_child(w)
+		_day_lights.append(w)
 	var probe := ReflectionProbe.new()
-	probe.position = _v(Vector3((x0 + x1) / 2, HIGH / 2, (fz + bz) / 2))
-	probe.size = Vector3(absf(x1 - x0) + 4, HIGH + 4, absf(fz - bz) + 4)
+	_probe = probe
+	probe.position = _v(Vector3((x0 + x1) / 2, _high / 2, (fz + bz) / 2))
+	probe.size = Vector3(absf(x1 - x0) + 4, _high + 4, absf(fz - bz) + 4)
 	probe.cull_mask = Stairs.LAYER
 	probe.reflection_mask = Stairs.LAYER
 	probe.interior = true
@@ -176,7 +240,21 @@ func _big(spec: Dictionary, used: Array[int]) -> void:
 	_outer_z(bz, 1.0, x0, x1, spec["back_bays"], level, rooms)
 	for x: float in [x0, x1]:
 		var holes: Array = [[dz - 0.5, dz + 0.5, 0.0, 2.1]] if (x == x1) == at_x1 else []
+		if (x == x1) != at_x1:                 # the far end: in a house by its outline it can have windows
+			for b: Array in spec.get("end_bays", []):
+				var w: Array = b.slice(3)
+				var mid: float = (b[1] + b[2]) / 2
+				if w.size() > 2 and mid - w[0] / 2 > minf(fz, bz) + 0.2 and mid + w[0] / 2 < maxf(fz, bz) - 0.2:
+					holes.append([mid - w[0] / 2, mid + w[0] / 2, w[2], w[2] + w[1]])
+					_sunny.append(Vector3(x + (0.9 if x == x0 else -0.9), w[2] + w[1] / 2, mid))
 		_wall_x(x, -1.0 if x == x1 else 1.0, minf(fz, bz), maxf(fz, bz), holes, rooms, true)
+	# The sides and the top of the entrance through the wall of the staircase, seen from both sides.
+	var door_x := x1 if at_x1 else x0
+	var out_x := door_x + (0.2 if at_x1 else -0.2)
+	var white := Color(0.9, 0.9, 0.88)
+	for z: float in [dz - 0.5, dz + 0.5]:
+		_two("plain", Vector3(door_x, 0, z), Vector3(out_x, 0, z), Vector3(out_x, 2.1, z), Vector3(door_x, 2.1, z), white)
+	_two("plain", Vector3(door_x, 2.1, dz - 0.5), Vector3(out_x, 2.1, dz - 0.5), Vector3(out_x, 2.1, dz + 0.5), Vector3(door_x, 2.1, dz + 0.5), white)
 	# Inner walls: along the hall with a doorway into every room, and between the rooms.
 	for r: Array in rooms:
 		if r[6] == "hall" or r[6] == "bath":
@@ -217,6 +295,10 @@ func _small(spec: Dictionary, used: Array[int]) -> void:
 	else:
 		rooms.append([x0, x1, hz, fz, _wall_style("hall", used), Color(0.5, 0.36, 0.26), "hall"])
 	_wall_with_windows(fz, -1.0, x0, x1, [], [[dx - 0.5, dx + 0.5, 0.0, 2.1]], rooms)
+	var white := Color(0.9, 0.9, 0.88)
+	for x: float in [dx - 0.5, dx + 0.5]:        # the sides of the entrance through the wall of the staircase
+		_two("plain", Vector3(x, 0, fz), Vector3(x, 0, fz + 0.2), Vector3(x, 2.1, fz + 0.2), Vector3(x, 2.1, fz), white)
+	_two("plain", Vector3(dx - 0.5, 2.1, fz), Vector3(dx + 0.5, 2.1, fz), Vector3(dx + 0.5, 2.1, fz + 0.2), Vector3(dx - 0.5, 2.1, fz + 0.2), white)
 	_outer_z(bz, 1.0, x0, x1, spec["back_bays"], spec["level"], rooms)
 	_wall_x(x0, 1.0, bz, fz, [], rooms, true)
 	_wall_x(x1, -1.0, bz, fz, [], rooms, true)
@@ -271,6 +353,24 @@ func _furnish(spec: Dictionary) -> void:
 
 func _enter_tree() -> void:
 	all.append(self)
+	_daylight()
+
+## Lamps by evening and night, the light of the windows by day. T changes the time, so it is checked all the time.
+func _daylight() -> void:
+	_time = World.time
+	var day := _time <= 1
+	for l: Array in _lights:
+		(l[0] as OmniLight3D).visible = not day or l[1]
+	for w in _day_lights:
+		w.visible = _time != 3
+		w.light_energy = [0.8, 1.0, 0.25, 0.0][_time]
+		w.light_color = [Color(1, 0.92, 0.82), Color(0.9, 0.94, 1.0), Color(1, 0.7, 0.5), Color.WHITE][_time]
+	if _probe:
+		_probe.ambient_color_energy = [0.7, 0.85, 0.45, 0.35][_time]
+
+func _process(_delta: float) -> void:
+	if World.time != _time:
+		_daylight()
 
 func _exit_tree() -> void:
 	all.erase(self)
@@ -289,10 +389,10 @@ func _inner_doors(mats: Dictionary) -> void:
 				b.box("plain", Vector3(wide / 2, OPEN.y * 0.24, z), Vector3(wide - 0.2, OPEN.y * 0.3, 0.004), paint * 0.92)
 				b.box("metal", Vector3(wide - 0.08, 1.0, z * 2.6), Vector3(0.12, 0.025, 0.03), Color(1.6, 1.5, 1.2))
 			meshes[wide] = b.build(mats)
-		var along: Vector3 = w[1]
-		var into: Vector3 = w[2]
+		var along: Vector3 = w[1] * Vector3(_side, 1, 1)
+		var into: Vector3 = w[2] * Vector3(_side, 1, 1)
 		var hinge := Node3D.new()
-		hinge.position = _v(w[0] - along * wide / 2 + Vector3.UP * FLOOR)
+		hinge.position = _v(w[0]) - along * wide / 2 + Vector3.UP * FLOOR
 		var turn := atan2(-along.z, along.x)
 		var opens := signf(Vector3(-sin(turn), 0, -cos(turn)).dot(into))
 		var mi := MeshInstance3D.new()
@@ -380,7 +480,7 @@ func _wall_style(kind: String, used: Array[int]) -> String:
 	m.set_shader_parameter("age", age)
 	m.set_shader_parameter("seed", _rng.randf() * 100.0)
 	m.set_shader_parameter("scale", _rng.randf_range(0.8, 1.4))
-	m.set_shader_parameter("high", HIGH)
+	m.set_shader_parameter("high", _high)
 	var name := "walls_%d" % _walls.size()
 	_walls[name] = m
 	return name
@@ -459,7 +559,7 @@ func _face_x(x: float, n: float, u0: float, u1: float, holes: Array, mat: String
 		if solid:
 			_box(Vector3(x - n * 0.1, (p[2] + p[3]) / 2, (p[0] + p[1]) / 2), Vector3(0.2, p[3] - p[2], p[1] - p[0]))
 
-## Rectangles [u0, u1, v0, v1] that cover u0..u1 by 0..HIGH without the holes.
+## Rectangles [u0, u1, v0, v1] that cover u0..u1 by 0.._high without the holes.
 func _cut(u0: float, u1: float, holes: Array) -> Array:
 	var out := []
 	var hs := holes.duplicate()
@@ -471,14 +571,14 @@ func _cut(u0: float, u1: float, holes: Array) -> Array:
 		if b <= a:
 			continue
 		if a > at:
-			out.append([at, a, 0.0, HIGH])
+			out.append([at, a, 0.0, _high])
 		if h[2] > 0.0:
 			out.append([a, b, 0.0, h[2]])
-		if h[3] < HIGH:
-			out.append([a, b, h[3], HIGH])
+		if h[3] < _high:
+			out.append([a, b, h[3], _high])
 		at = b
 	if u1 > at:
-		out.append([at, u1, 0.0, HIGH])
+		out.append([at, u1, 0.0, _high])
 	return out
 
 ## A long outer wall with the windows of its bays. n: the side it looks to, into the flat.
@@ -486,7 +586,7 @@ func _outer_z(z: float, n: float, x0: float, x1: float, bays: Array, level: int,
 	var holes := []
 	var deep := []                             # loggias and niches: [x0, x1, the window]
 	for b: Array in bays:
-		var w := window_of(b[0], level)
+		var w: Array = b.slice(3) if b.size() > 3 else window_of(b[0], level)
 		var a: float = maxf(b[1], x0)
 		var e: float = minf(b[2], x1)
 		if e - a < 0.5:
@@ -495,7 +595,7 @@ func _outer_z(z: float, n: float, x0: float, x1: float, bays: Array, level: int,
 			var ww := minf(w[0] if b[0] != "l" else b[2] - b[1] - 0.9, e - a - 0.4)
 			var mid: float = (a + e) / 2
 			deep.append([a, e, [mid - ww / 2, mid + ww / 2, w[2], w[2] + w[1]] if ww > 0.5 else []])
-			holes.append([a, e, 0.0, HIGH])
+			holes.append([a, e, 0.0, _high])
 			continue
 		if w.is_empty():
 			continue
@@ -504,7 +604,7 @@ func _outer_z(z: float, n: float, x0: float, x1: float, bays: Array, level: int,
 		if mid - ww / 2 < x0 + 0.1 or mid + ww / 2 > x1 - 0.1:
 			continue
 		holes.append([mid - ww / 2, mid + ww / 2, w[2], w[2] + w[1]])
-	_wall_with_windows(z, n, x0, x1, holes.filter(func(h: Array) -> bool: return h[3] < HIGH), holes, rooms)
+	_wall_with_windows(z, n, x0, x1, holes.filter(func(h: Array) -> bool: return h[3] < _high), holes, rooms)
 	for q: Array in deep:
 		var z2 := z + n * RECESS
 		var win: Array = [q[2]] if not q[2].is_empty() else []
@@ -527,6 +627,7 @@ func _wall_with_windows(z: float, n: float, x0: float, x1: float, frames: Array,
 		_face_z(z, n, cuts[i], cuts[i + 1], cut, _paper(Vector2((cuts[i] + cuts[i + 1]) / 2, z + n * 0.5), rooms), true)
 	var glass := z - n * 0.2
 	for h: Array in frames:
+		_sunny.append(Vector3((h[0] + h[1]) / 2, (h[2] + h[3]) / 2, z + n * 0.9))
 		var a := Vector3(h[0], h[2], z)
 		var b := Vector3(h[1], h[2], z)
 		var up := Vector3.UP * (float(h[3]) - float(h[2]))
